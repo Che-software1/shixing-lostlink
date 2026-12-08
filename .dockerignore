@@ -9,3 +9,7 @@ data/app_state.json
 data/uploads
 *.apk
 *.zip
+.env
+.env.*
+!.env.example
+**/*.onnx

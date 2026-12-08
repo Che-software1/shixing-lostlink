@@ -7,9 +7,6 @@ RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ --trus
 COPY app ./app
 COPY backend ./backend
 COPY web ./web
-COPY data/items.json ./data/items.json
-COPY data/raw ./data/raw
-COPY models/cn_clip_vision.fp16.onnx ./models/cn_clip_vision.fp16.onnx
 ENV DATA_DIR=/data
 ENV SHIXING_VISION_MODEL=/app/models/cn_clip_vision.fp16.onnx
 EXPOSE 8765

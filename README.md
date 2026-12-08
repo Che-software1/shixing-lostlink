@@ -12,26 +12,38 @@
 - `web/`：大厅 / 发布 / 消息 / 团队页前端
 - `docker-compose.yml`、`Dockerfile`：一键启动 API + Postgres 16
 - `.env.example`：环境变量模板（复制为 `.env`，勿提交真实密码）
-- `models/`、`data/`：占位说明；运行时按需挂载权重与上传目录
+- `models/`、`data/`：不包含权重或真实用户数据；权重可选挂载，上传照片和数据库使用持久卷
 
 ## 启动
 
 ### 本机 Docker（推荐）
 
+需要 Docker Compose v2。干净检出即可构建，不需要权重或示例照片；初始大厅为空，匹配先使用文字和结构化信息。
+
 ```bash
 cp .env.example .env
-# 按需编辑 .env：SHIXING_ADMIN_*、可选 SHIXING_VISION_MODEL
+# 如需团队数据页，按需编辑 .env 中的 SHIXING_ADMIN_*
 docker compose up -d --build
 ```
 
 默认 API：`http://127.0.0.1:8765`  
-健康检查：`curl -s http://127.0.0.1:8765/api/health`（路径以实际路由为准）
+健康检查：`curl -s http://127.0.0.1:8765/api/health`；无模型时返回 `ok: true`、`vision_ready: false`
 
 团队数据页：浏览器打开 `/team`，使用服务器 `.env` 中的管理员账号（勿写进仓库）。
 
+### 可选：启用图像匹配
+
+把与当前部署兼容的 ONNX 权重放到 `models/cn_clip_vision.fp16.onnx`。若文件已在其他位置，在 `.env` 里设置宿主机文件路径 `SHIXING_VISION_MODEL_FILE`（建议绝对路径）。启用后检查 `/api/health` 的 `vision_ready` 为 `true`。不要把权重提交到 Git。
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.vision.yml up -d --build
+```
+
+不再需要图像匹配时，按默认 Compose 命令重建 API 容器即可，无需删除数据卷。
+
 ### 无 Docker（开发）
 
-1. 准备 Postgres，并把 `DATABASE_URL` 写入 `.env`
+1. 准备 Postgres，在当前 shell 设置并导出 `DATABASE_URL`（直接运行 Uvicorn 时不会自动读取 `.env`）
 2. `python -m venv .venv && source .venv/bin/activate`
 3. `pip install -r requirements.txt`
 4. `uvicorn backend.main:app --host 0.0.0.0 --port 8765`（入口以仓库内实际模块为准）
@@ -45,12 +57,10 @@ docker compose up -d --build
 1. 记下当前镜像/容器状态：`docker compose ps`、`docker images`
 2. 停服务：`docker compose down`（**不要**加 `-v`，以免清空 Postgres 与上传卷）
 3. 检出上一稳定提交：`git checkout <previous-good-sha>`
-4. 重新构建并启动：`docker compose up -d --build`
+4. 用上一稳定版本对应的 Compose 配置和模型权重启动；启用图像匹配的版本需继续带上图像配置
 5. 验证：打开大厅页，发一条测试招领/寻物；检查 `/team` 能否登录
 
-若新版本已写入不兼容的数据库迁移且无法前进：
-
-- 优先用备份恢复 Postgres 卷；没有备份时再考虑 `docker compose down -v`（**会删除数据**）
+若新版本已写入不兼容的数据库迁移，请停止写入，使用经验证的备份恢复到独立环境，然后确认恢复结果。不要用 `docker compose down -v` 代替回滚。
 
 ### 仅回退前端静态文件
 
@@ -69,4 +79,4 @@ docker compose up -d --build
 
 ## 协作约定
 
-新 PR 打开时，由仓库配置的审查流程留下**一条**审查意见；不自动合并、不自动部署。
+改动在 PR 内审查；不自动合并、不自动部署。
