@@ -1,0 +1,38 @@
+services:
+  api:
+    ports: !reset []
+    environment:
+      FORWARDED_ALLOW_IPS: ${SHIXING_PROXY_IP:-172.30.86.2}
+    networks:
+      - default
+      - tls_edge
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      SHIXING_TLS_IP: ${SHIXING_TLS_IP:?Set SHIXING_TLS_IP to the server public IPv4}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - type: bind
+        source: ./deploy/Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind:
+          create_host_path: false
+      - caddy_tls_data:/data
+      - caddy_tls_config:/config
+    networks:
+      tls_edge:
+        ipv4_address: ${SHIXING_PROXY_IP:-172.30.86.2}
+
+networks:
+  tls_edge:
+    ipam:
+      config:
+        - subnet: ${SHIXING_PROXY_SUBNET:-172.30.86.0/29}
+
+volumes:
+  caddy_tls_data:
+  caddy_tls_config:

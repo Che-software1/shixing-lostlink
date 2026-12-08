@@ -1,0 +1,22 @@
+{
+	admin off
+	default_sni {$SHIXING_TLS_IP}
+}
+
+https://{$SHIXING_TLS_IP} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+			disable_tlsalpn_challenge
+		}
+	}
+	reverse_proxy api:8765
+}
+
+# Optional compatibility listener for existing browser links and QR codes.
+http://{$SHIXING_TLS_IP}:8765 {
+	@browse method GET HEAD
+	redir @browse https://{$SHIXING_TLS_IP}{uri} 302
+	respond "Use the HTTPS endpoint" 403
+}
