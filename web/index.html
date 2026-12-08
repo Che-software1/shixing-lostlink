@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="拾星，把落下的东西送回去。">
+  <title>拾星</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css?v=20261206-clean">
+</head>
+<body>
+  <header class="bar">
+    <button type="button" class="icon-btn" id="back" hidden aria-label="返回">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 32 32" focusable="false"><circle cx="16" cy="16" r="10" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="16" cy="16" r="3.2" fill="currentColor"/></svg>
+      </span>
+      <div class="bar-title">
+        <strong id="bar-name">拾星</strong>
+        <span id="bar-sub">把落下的东西送回去</span>
+      </div>
+    </div>
+  </header>
+  <p class="mode" id="mode">正在连接共享服务…</p>
+  <main id="view"></main>
+  <nav class="tabs" aria-label="主导航">
+    <button type="button" data-tab="hall">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg>
+      <span>大厅</span>
+    </button>
+    <button type="button" data-tab="publish">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg>
+      <span>发布</span>
+    </button>
+    <button type="button" data-tab="inbox">
+      <span class="tab-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5v-9z"/><path d="M4.5 8l7.5 6 7.5-6"/></svg>
+        <i id="badge" hidden>0</i>
+      </span>
+      <span>消息</span>
+    </button>
+  </nav>
+  <div id="toast" class="toast" hidden></div>
+  <script src="/app.js?v=20261206-clean"></script>
+</body>
+</html>

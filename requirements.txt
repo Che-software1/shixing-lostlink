@@ -1,0 +1,9 @@
+fastapi>=0.110
+uvicorn[standard]>=0.27
+pillow>=10.0
+numpy>=1.26
+python-multipart>=0.0.9
+sqlalchemy>=2
+psycopg[binary]>=3
+onnxruntime>=1.18
+# 生产用 ONNX 视觉模型，不再安装 torch / transformers。
