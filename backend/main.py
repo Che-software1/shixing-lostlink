@@ -12,10 +12,13 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -565,10 +568,56 @@ def startup() -> None:
     backfill_embeddings()
 
 
-class AuthBody(BaseModel):
+class LoginBody(BaseModel):
     nickname: str
     password: str
-    contact: str = ""
+
+
+class StudentLoginBody(BaseModel):
+    student_id: str
+    password: str
+
+
+class RegisterBody(StudentLoginBody):
+    real_name: str
+    phone: str
+    qq: str
+
+
+PRIVATE_AUTH_PATHS = frozenset({"/api/auth/register", "/api/auth/student-login"})
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+@app.middleware("http")
+async def secure_student_auth(request: Request, call_next):
+    if request.method == "POST" and request.url.path.rstrip("/") in PRIVATE_AUTH_PATHS:
+        is_local = (
+            request.client is not None
+            and request.client.host in LOOPBACK_HOSTS
+            and request.url.hostname in LOOPBACK_HOSTS
+        )
+        if request.url.scheme != "https" and not is_local:
+            return JSONResponse({"detail": "请通过 HTTPS 注册或使用学号登录"}, status_code=403)
+    return await call_next(request)
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation_error(request: Request, exc: RequestValidationError):
+    # FastAPI's default validation response can include copies of entered values.
+    if request.url.path.rstrip("/") in PRIVATE_AUTH_PATHS | {"/api/auth/login"}:
+        return JSONResponse({"detail": "请检查账号信息是否完整、格式是否正确"}, status_code=422)
+    return await request_validation_exception_handler(request, exc)
+
+
+def normalize_student_id(value: str) -> str:
+    return value.strip().upper()
+
+
+def normalize_phone(value: str) -> str:
+    phone = re.sub(r"[ -]", "", value.strip())
+    if re.fullmatch(r"1[3-9][0-9]{9}", phone):
+        phone = "+86" + phone
+    return phone
 
 
 class ClaimBody(BaseModel):
@@ -610,31 +659,55 @@ def meta():
 
 
 @app.post("/api/auth/register")
-def register(body: AuthBody, db: Session = Depends(db_session)):
-    nickname = body.nickname.strip()
-    if len(nickname) < 2 or len(nickname) > 20:
-        raise HTTPException(400, "昵称请写 2 到 20 个字")
-    if not new_password_ok(body.password):
-        raise HTTPException(400, NEW_PASSWORD_HINT)
-    if db.query(User).filter(User.nickname == nickname).one_or_none():
-        raise HTTPException(400, "这个昵称已经有人用了")
+def register(body: RegisterBody, db: Session = Depends(db_session)):
+    real_name = body.real_name.strip()
+    raw_student_id = body.student_id.strip()
+    student_id = normalize_student_id(raw_student_id)
+    phone = normalize_phone(body.phone)
+    qq = body.qq.strip()
+    if not 2 <= len(real_name) <= 50 or not real_name.isprintable():
+        raise HTTPException(400, "姓名请填写 2 到 50 个字符")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{2,22}[A-Za-z0-9]", raw_student_id):
+        raise HTTPException(400, "学号须为 4 到 24 位字母、数字或中间带连字符")
+    if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone) or (
+        phone.startswith("+86") and not re.fullmatch(r"\+861[3-9][0-9]{9}", phone)
+    ):
+        raise HTTPException(400, "请填写 11 位大陆手机号，其他地区请带国际区号")
+    if not re.fullmatch(r"[1-9][0-9]{4,11}", qq):
+        raise HTTPException(400, "QQ 号须为 5 到 12 位数字，且不以 0 开头")
+    if len(body.password) > 128 or not new_password_ok(body.password):
+        raise HTTPException(400, "密码须为 8 到 128 位，并且同时包含字母和数字")
     user = User(
-        id=new_id("u"), nickname=nickname, password_hash=hash_password(body.password),
-        contact=body.contact.strip()[:80], synthetic=False, is_admin=False,
+        id=new_id("u"), nickname=f"拾星同学·{secrets.token_hex(6)}",
+        real_name=real_name, student_id=student_id, phone=phone, qq=qq,
+        password_hash=hash_password(body.password), contact="", synthetic=False, is_admin=False,
     )
     db.add(user)
-    db.commit()
-    token = issue_token(db, user)
-    return {"token": token, "user": user_public(user)}
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.query(User.id).filter(User.student_id == student_id).first() is not None:
+            raise HTTPException(409, "这个学号已注册，请使用学号登录")
+        raise
+    return {"token": issue_token(db, user), "user": user_public(user)}
 
 
 @app.post("/api/auth/login")
-def login(body: AuthBody, db: Session = Depends(db_session)):
-    user = db.query(User).filter(User.nickname == body.nickname.strip()).one_or_none()
+def login(body: LoginBody, db: Session = Depends(db_session)):
+    user = db.query(User).filter(User.nickname == body.nickname.strip(), User.student_id.is_(None)).one_or_none()
     if user is None or not check_password(body.password, user.password_hash):
         raise HTTPException(400, "昵称或密码不对")
-    token = issue_token(db, user)
-    return {"token": token, "user": user_public(user)}
+    return {"token": issue_token(db, user), "user": user_public(user)}
+
+
+@app.post("/api/auth/student-login")
+def student_login(body: StudentLoginBody, db: Session = Depends(db_session)):
+    student_id = normalize_student_id(body.student_id)
+    user = db.query(User).filter(User.student_id == student_id).one_or_none()
+    if user is None or len(body.password) > 128 or not check_password(body.password, user.password_hash):
+        raise HTTPException(400, "学号或密码不对")
+    return {"token": issue_token(db, user), "user": user_public(user)}
 
 
 @app.get("/api/me")

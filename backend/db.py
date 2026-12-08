@@ -15,7 +15,7 @@ DATABASE_URL = os.environ.get(
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL[len("postgres://"):]
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+engine = create_engine(DATABASE_URL, pool_pre_ping=True, hide_parameters=True)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
@@ -27,6 +27,11 @@ class User(Base):
     __tablename__ = "users"
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     nickname: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    # Keep registration data separate from publishable aliases and claim contacts.
+    real_name: Mapped[str | None] = mapped_column(String(50))
+    student_id: Mapped[str | None] = mapped_column(String(24), index=True, unique=True)
+    phone: Mapped[str | None] = mapped_column(String(16))
+    qq: Mapped[str | None] = mapped_column(String(12))
     password_hash: Mapped[str] = mapped_column(String(200))
     contact: Mapped[str] = mapped_column(String(80), default="")
     synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -104,6 +109,11 @@ def migrate_schema() -> None:
         conn.execute(text("ALTER TABLE items ALTER COLUMN place TYPE VARCHAR(120)"))
         conn.execute(text("ALTER TABLE claims ADD COLUMN IF NOT EXISTS match_item_id VARCHAR(40) DEFAULT ''"))
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN DEFAULT FALSE"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS real_name VARCHAR(50)"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS student_id VARCHAR(24)"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(16)"))
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS qq VARCHAR(12)"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_student_id ON users (student_id)"))
         conn.execute(text("UPDATE users SET is_admin = FALSE WHERE is_admin IS NULL"))
         conn.execute(text("UPDATE items SET verify_question = '' WHERE verify_question IS NULL"))
         conn.execute(text("UPDATE claims SET match_item_id = '' WHERE match_item_id IS NULL"))
