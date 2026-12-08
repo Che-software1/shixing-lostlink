@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
 from app.core import lexicon as LX
 from app.core.encoder import VISION_EMBED_VERSION, as_vec, vec_to_text
 from app.core.matcher import Item as EngineItem, Matcher, Query
-from backend.db import Claim, Item, Notification, SessionLocal, SessionToken, User, init_db
+from backend.db import ChatMessage, Connection, Claim, Item, Notification, SessionLocal, SessionToken, User, init_db
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 UPLOAD_DIR = DATA_DIR / "uploads"
@@ -327,34 +327,18 @@ def search_for(db: Session, item: Item, viewer: User | None, top_k: int = 8) -> 
 
 def notify_best(db: Session, item: Item, viewer: User | None) -> list[dict]:
     matches = search_for(db, item, viewer, top_k=8)
-    best = next((row for row in matches if row["score"] >= MATCH_THRESHOLD), None)
-    notes = []
-    if best is None:
-        return matches
-    other = db.get(Item, best["item"]["id"])
-    if other is None:
-        return matches
-    tone = "高度接近" if best["score"] >= 0.8 else "有些接近"
-    pct = f"{int(round(best['score'] * 100))}%"
-    src_label = f"{item.color or ''}{item.category_cn or '物品'}"
-    other_label = f"{other.color or ''}{other.category_cn or '物品'}"
-    pair = [
-        (item.owner_id, item.id, other.id, f"你的{src_label}匹配到了{other_label}",
-         f"对方是「{other.title}」，匹配度 {pct}，{tone}。打开后可以回答核验问题。"),
-        (other.owner_id, other.id, item.id, f"你的{other_label}匹配到了{src_label}",
-         f"新启事是「{item.title}」，匹配度 {pct}，{tone}。打开后可以回答核验问题。"),
-    ]
-    for user_id, item_id, match_id, title, body in pair:
-        note = Notification(
-            id=new_id("nt"), user_id=user_id, item_id=item_id, match_item_id=match_id,
-            title=title, body=body, score=best["score"], read=False,
-        )
-        db.add(note)
-        notes.append(note)
-    if item.status == "open":
-        item.status = "matched"
-    if other.status == "open":
-        other.status = "matched"
+    for row in matches:
+        if row["score"] < MATCH_THRESHOLD:
+            continue
+        other = db.get(Item, row["item"]["id"])
+        lost, found = (item, other) if item.kind == "lost" else (other, item)
+        db.add(Notification(
+            id=new_id("nt"), user_id=lost.owner_id, item_id=lost.id, match_item_id=found.id,
+            title=f"可能有人捡到了你的物品：{found.title}",
+            body=f"{found.display_name} 发布了招领。查看照片和描述后，你可以选择添加对方。",
+            score=row["score"], read=False,
+        ))
+        lost.status = found.status = "matched"
     db.commit()
     return matches
 
@@ -785,7 +769,8 @@ def item_detail(item_id: str, viewer: User | None = Depends(optional_user), db: 
             payload = claim_public(row, db) or {}
             payload["question"] = (item.verify_question or "").strip() or "（未留下具体问题）"
             reviews.append(payload)
-    return {"item": body, "claim_gate": gate, "reviews": reviews}
+    connection = db.get(Connection, pair_id(viewer.id, item.owner_id)) if viewer and not is_owner else None
+    return {"connection": connection_info(db, connection, viewer) if connection else None, "item": body, "claim_gate": gate, "reviews": reviews}
 
 
 @app.get("/api/items/{item_id}/matches")
@@ -821,10 +806,14 @@ def publish(
         raise HTTPException(400, "请选择列表里的品类")
     if color and color not in LX.COLOR_RGB:
         raise HTTPException(400, "请选择列表里的颜色")
-    place = normalize_place(place)
+    if not (desc.strip() or title.strip()):
+        raise HTTPException(400, "请描述物品的基本信息")
+    if kind == "found" and not (image and image.filename):
+        raise HTTPException(400, "请拍摄或上传捡到物品的照片")
+    place = normalize_place(place) if kind == "found" or place.strip() else ""
     # 地点改为手填；旧的楼宇/具体位置下拉不再使用
     spot = ""
-    question = normalize_verify_question(kind, verify_question)
+    question = normalize_verify_question(kind, verify_question) if verify_question.strip() else ""
     item_id = new_id("it")
     image_field = ""
     if image is not None and image.filename:
@@ -844,8 +833,7 @@ def publish(
         verify_question=question,
     )
     db.add(item)
-    db.commit()
-    db.refresh(item)
+    db.flush()
     matches = notify_best(db, item, user)
     my_notes = db.query(Notification).filter(Notification.user_id == user.id, Notification.item_id == item.id).all()
     return {
@@ -857,16 +845,23 @@ def publish(
 
 
 def save_upload(upload: UploadFile, item_id: str) -> str:
-    suffix = Path(upload.filename or "").suffix.lower()
-    if suffix not in {".jpg", ".jpeg", ".png", ".webp"}:
-        suffix = ".jpg"
+    from io import BytesIO
+    from PIL import Image, UnidentifiedImageError
+
+    raw = upload.file.read(5 * 1024 * 1024 + 1)
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(400, "照片请小于 5 MB")
+    try:
+        with Image.open(BytesIO(raw)) as photo:
+            extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}.get(photo.format)
+            if not extension or photo.width * photo.height > 32_000_000:
+                raise ValueError
+            photo.verify()
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        raise HTTPException(400, "请上传有效的 JPG、PNG 或 WebP 照片")
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    dest = UPLOAD_DIR / f"{item_id}{suffix if suffix != '.jpeg' else '.jpg'}"
-    with dest.open("wb") as handle:
-        shutil.copyfileobj(upload.file, handle)
-    if dest.stat().st_size > 5 * 1024 * 1024:
-        dest.unlink(missing_ok=True)
-        raise HTTPException(400, "图片请小于 5 MB")
+    dest = UPLOAD_DIR / f"{item_id}.{extension}"
+    dest.write_bytes(raw)
     return f"data/uploads/{dest.name}"
 
 
@@ -883,6 +878,88 @@ def note_public(note: Notification) -> dict:
     }
 
 
+def pair_id(a: str, b: str) -> str:
+    return ":".join(sorted((a, b)))
+
+
+def connection_info(db, connection, user):
+    incoming = connection.recipient == user.id
+    peer = db.get(User, connection.sender if incoming else connection.recipient)
+    return {"id": connection.id, "status": connection.status, "incoming": incoming,
+            "nickname": peer.nickname, "item_id": connection.item_id}
+
+
+@app.post("/api/items/{item_id}/connect")
+def request_connection(item_id: str, user: User = Depends(current_user), db: Session = Depends(db_session)):
+    item = db.get(Item, item_id)
+    if not is_public_item(item):
+        raise HTTPException(404, "没有这条启事")
+    if item.owner_id == user.id:
+        raise HTTPException(400, "这是你自己的启事")
+    key = pair_id(user.id, item.owner_id)
+    connection = db.get(Connection, key)
+    if connection is None:
+        connection = Connection(id=key, sender=user.id, recipient=item.owner_id, item_id=item.id)
+        db.add(connection)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            connection = db.get(Connection, key)
+            if connection is None:
+                raise
+    return connection_info(db, connection, user)
+
+
+@app.get("/api/connections")
+def connections(user: User = Depends(current_user), db: Session = Depends(db_session)):
+    rows = db.query(Connection).filter((Connection.sender == user.id) | (Connection.recipient == user.id))
+    return [connection_info(db, row, user) for row in rows]
+
+
+@app.post("/api/connections/{key}/review")
+def decide_connection(key: str, body: ReviewBody, user: User = Depends(current_user), db: Session = Depends(db_session)):
+    if body.action not in ("accept", "reject"):
+        raise HTTPException(400, "请选择通过或拒绝")
+    target = "accepted" if body.action == "accept" else "rejected"
+    changed = db.query(Connection).filter_by(id=key, recipient=user.id, status="pending").update({"status": target})
+    if not changed:
+        raise HTTPException(409, "没有待处理的申请")
+    db.commit()
+    return {"status": target}
+
+
+def require_chat(key: str, user: User, db: Session):
+    connection = db.get(Connection, key)
+    if connection is None or connection.status != "accepted" or user.id not in (connection.sender, connection.recipient):
+        raise HTTPException(404, "没有这个会话")
+    return connection
+
+
+class MessageBody(BaseModel):
+    content: str
+
+
+@app.get("/api/connections/{key}/messages")
+def chat_history(key: str, user: User = Depends(current_user), db: Session = Depends(db_session)):
+    connection = require_chat(key, user, db)
+    rows = db.query(ChatMessage).filter_by(connection_id=key).order_by(ChatMessage.id.desc()).limit(200).all()
+    return {"peer": connection_info(db, connection, user)["nickname"],
+            "messages": [{"id": row.id, "mine": row.sender == user.id, "content": row.content,
+                          "time": row.created_at.strftime("%m-%d %H:%M")} for row in reversed(rows)]}
+
+
+@app.post("/api/connections/{key}/messages")
+def send_message(key: str, body: MessageBody, user: User = Depends(current_user), db: Session = Depends(db_session)):
+    require_chat(key, user, db)
+    content = body.content.strip()
+    if not 1 <= len(content) <= 2000:
+        raise HTTPException(400, "消息请写 1 至 2000 字")
+    db.add(ChatMessage(connection_id=key, sender=user.id, content=content))
+    db.commit()
+    return {"ok": True}
+
+
 @app.get("/api/notifications")
 def notifications(user: User = Depends(current_user), db: Session = Depends(db_session)):
     rows = (
@@ -892,7 +969,9 @@ def notifications(user: User = Depends(current_user), db: Session = Depends(db_s
         .all()
     )
     visible = [row for row in rows if notification_visible(db, row, user)]
-    return {"notifications": [note_public(row) for row in visible], "unread": sum(1 for row in visible if not row.read)}
+    requests = db.query(Connection).filter_by(recipient=user.id, status="pending").count()
+    return {"notifications": [note_public(row) for row in visible],
+            "unread": requests + sum(1 for row in visible if not row.read)}
 
 
 @app.post("/api/notifications/{note_id}/read")

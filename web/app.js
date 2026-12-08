@@ -256,7 +256,7 @@ async function viewHall() {
       </div>
     </section>
     <p class="note">${esc((health && health.note) || "")}</p>
-    <div class="section-label"><strong>启事大厅</strong><span>搜索 · 筛选</span></div>
+    <div class="section-label"><strong>启事广场</strong><span>搜索 · 筛选</span></div>
     <input class="search" id="q" placeholder="搜雨伞、图书馆、耳机">
     <div class="filters">
       <button class="chip on" type="button" data-kind="">全部</button>
@@ -315,24 +315,14 @@ async function viewPublish() {
       <select name="category" required><option value="">请选择</option>${meta.categories.map(c => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join("")}</select>
       <label>颜色</label>
       <select name="color"><option value="">请选择</option>${meta.colors.map(c => `<option>${esc(c)}</option>`).join("")}</select>
-      <label>地点</label>
+      <label for="place" id="place-label">地点</label>
       <input name="place" id="place" required maxlength="80" placeholder="例如：图书馆二楼" autocomplete="off">
       <p class="field-hint">直接填写具体位置，不用从列表里选。</p>
       <label>时间</label>
       <input name="time" value="${esc(nowStr())}">
-      <label>标题</label>
-      <input name="title" maxlength="40" placeholder="例如：寻黑色折叠伞">
-      <label>描述</label>
-      <textarea name="desc" placeholder="在哪里、什么时候、大概什么样。"></textarea>
-      <div id="found-question-block" class="verify-panel" ${preset === "found" ? "" : "hidden"}>
-        <label>留一个核验问题</label>
-        <input name="verify_question" id="verify_question" maxlength="120" placeholder="例如：杯套上写了什么字？">
-        <p class="field-hint">只有匹配成功后，对方才能看到并回答。你确认通过后，双方才会看到联系方式。</p>
-      </div>
-      <hr class="form-divider" aria-hidden="true">
-      <label>联系方式</label>
-      <input name="contact" placeholder="微信或手机，确认通过后才给对方">
-      <label>照片</label>
+      <label for="desc">物品基本信息（必填）</label>
+      <textarea id="desc" name="desc" required maxlength="500" placeholder="物品名称、外观或明显特征"></textarea>
+      <label id="photo-label" for="image">照片</label>
       <div class="file"><button class="btn ghost" type="button" id="pick">从相册选择</button><span class="meta" id="fname">还没选</span></div>
       <input id="image" type="file" accept="image/*">
       <img id="preview" class="preview" alt="" hidden>
@@ -340,13 +330,14 @@ async function viewPublish() {
       <button class="btn gold" type="submit" id="submit">发布并匹配</button>
     </form>`;
   let kind = preset;
-  const qBlock = document.getElementById("found-question-block");
-  const qInput = document.getElementById("verify_question");
   const syncKind = () => {
     const found = kind === "found";
-    qBlock.hidden = !found;
-    if (found) qInput.setAttribute("required", "required");
-    else { qInput.removeAttribute("required"); qInput.value = ""; }
+    document.getElementById("place").required = found;
+    document.getElementById("place-label").textContent = found ? "拾获地点（必填）" : "丢失地点（选填）";
+    document.getElementById("photo-label").textContent = found ? "物品照片（必填）" : "物品照片（选填）";
+    const photo = document.getElementById("image");
+    if (found) photo.setAttribute("capture", "environment"); else photo.removeAttribute("capture");
+    document.getElementById("pick").textContent = found ? "拍摄物品照片" : "选择照片";
   };
   document.querySelectorAll("[data-k]").forEach(btn => btn.onclick = () => {
     kind = btn.dataset.k;
@@ -368,14 +359,10 @@ async function viewPublish() {
     const fd = new FormData(ev.target);
     fd.set("kind", kind);
     fd.set("place", String(fd.get("place") || "").trim());
-    if (!fd.get("place")) { toast("请填写地点"); return; }
-    if (kind === "found") {
-      const q = String(fd.get("verify_question") || "").trim();
-      if (!q) { toast("请留下一个核验问题"); return; }
-      fd.set("verify_question", q);
-    } else {
-      fd.set("verify_question", "");
-    }
+    const file = document.getElementById("image").files[0];
+    if (kind === "found" && !file) { toast("请拍摄物品照片"); return; }
+    if (file) fd.set("image", file);
+    fd.set("title", String(fd.get("desc")).trim().slice(0, 40));
     const btn = document.getElementById("submit");
     btn.disabled = true;
     btn.textContent = "正在和其他人的启事匹配…";
@@ -383,7 +370,7 @@ async function viewPublish() {
       const data = await api("/api/items", { method: "POST", body: fd });
       const top = (data.matches || [])[0];
       toast(top && top.score >= (health.threshold || 0.55) ? "已匹配到别人的启事" : "已发布，暂时没有过线的结果");
-      go("matches/" + encodeURIComponent(data.item.id));
+      go("item/" + encodeURIComponent(data.item.id));
     } catch (err) {
       toast(err.message);
       btn.disabled = false;
@@ -416,10 +403,10 @@ function matchCard(row, best) {
       <h2>${esc(it.title)}</h2>
       <div class="meta">${esc(placeText(it))} · ${esc(it.display_name || "")}</div>
       <div class="tags"><span class="tag ${esc(it.kind)}">${kindName(it.kind)}</span>
-        ${hot ? `<span class="tag hot">已通知双方</span>` : `<span class="tag">未达通知线</span>`}
+        ${hot ? `<span class="tag hot">疑似匹配</span>` : `<span class="tag">未达通知线</span>`}
         ${(row.reasons || []).map(r => `<span class="tag">${esc(r.label)}</span>`).join("")}
       </div></div></div>
-    <div class="pad" style="padding-top:0"><a class="btn ${best ? "gold" : "ghost"}" href="#/item/${encodeURIComponent(it.id)}">${best ? "下一步：去核验" : "查看这条"}</a></div>
+    <div class="pad" style="padding-top:0"><a class="btn ${best ? "gold" : "ghost"}" href="#/item/${encodeURIComponent(it.id)}">${best ? "查看启事" : "查看这条"}</a></div>
   </article>`;
 }
 
@@ -427,115 +414,66 @@ async function viewItem(itemId) {
   setChrome("详情", "", true);
   const data = await api("/api/items/" + encodeURIComponent(itemId));
   const it = data.item;
-  const gate = data.claim_gate || {};
-  const reviews = data.reviews || [];
-  const img = it.image ? `<img src="${esc(it.image)}" alt="">` : `<div class="ph">${esc((it.category_cn || "物").slice(0, 1))}</div>`;
-  const lockText = it.kind === "found"
-    ? "联系方式还没公开。匹配成功并经捡到的人确认后，双方才能看到。"
-    : "联系方式还没公开。匹配成功后，请到对应招领里回答核验问题。";
-  let claimHtml = "";
-  if (it.mine && it.kind === "found") {
-    if (reviews.length) {
-      claimHtml = reviews.map(r => `
-        <section class="sheet review-card" data-claim="${esc(r.id)}">
-          <span class="status-pill pending">待确认</span>
-          <h2>核对对方的回答</h2>
-          <div class="question-callout"><span class="q-label">你留下的问题</span><strong>${esc(r.question || gate.question || "（未留下具体问题）")}</strong></div>
-          <p class="meta" style="margin-bottom:6px"><strong>${esc(r.claimer_name || "对方")}</strong> 的回答</p>
-          <div class="answer-box">${esc(r.answer || "")}</div>
-          <div class="review-actions">
-            <button class="btn approve" type="button" data-act="approve">通过</button>
-            <button class="btn reject" type="button" data-act="reject">不通过</button>
-          </div>
-          <div class="claim-msg"></div>
-        </section>`).join("");
-    } else if (gate.has_question) {
-      claimHtml = `<section class="sheet"><span class="status-pill waiting">已设置问题</span><h2>你的核验问题</h2><div class="question-callout"><span class="q-label">对方匹配成功后会看到</span><strong>${esc(gate.question)}</strong></div><p class="field-hint">你确认通过后，联系方式才会公开。</p></section>`;
-    } else {
-      claimHtml = `<section class="sheet"><p class="note">这份招领还没有留下核验问题。有人匹配后，仍需你确认是否通过。</p></section>`;
-    }
-  } else if (!it.mine && it.kind === "found" && it.status !== "claimed") {
-    const mine = gate.my_claim;
-    if (mine && mine.status === "pending") {
-      claimHtml = `<section class="sheet"><span class="status-pill pending">等待确认</span><h2>回答已送出</h2><p class="field-hint">请等待捡到的人确认。通过之前，联系方式仍然隐藏。</p><div class="answer-box">${esc(mine.answer || "")}</div></section>`;
-    } else if (mine && mine.status === "rejected") {
-      claimHtml = `<section class="sheet"><span class="status-pill rejected">未通过</span><h2>可以再试一次</h2><p class="warn">捡到的人没有通过你的上次回答。联系方式仍然隐藏。</p>
-        ${gate.can_answer ? `<form id="claim" class="claim-form"><div class="question-callout"><span class="q-label">核验问题</span><strong>${esc(gate.question || "")}</strong></div><label>重新回答</label><textarea name="answer" required maxlength="200" placeholder="再核对后写下回答"></textarea><div class="sticky-actions"><button class="btn gold" type="submit">再次提交</button></div><div id="claim-msg"></div></form>` : ""}
-      </section>`;
-    } else if (gate.can_answer) {
-      claimHtml = `<section class="sheet"><span class="status-pill waiting">匹配已成功</span><h2>回答核验问题</h2>
-        <div class="question-callout"><span class="q-label">对方留下的问题</span><strong>${esc(gate.question || "请说明为什么这是你的")}</strong></div>
-        <form id="claim" class="claim-form">
-          <label>你的回答</label>
-          <textarea name="answer" required maxlength="200" placeholder="写下只有失主知道的细节"></textarea>
-          <div class="sticky-actions"><button class="btn gold" type="submit">提交给捡到的人</button></div>
-          <div id="claim-msg"></div>
-        </form>
-      </section>`;
-    } else if (gate.need_match) {
-      claimHtml = `<section class="sheet"><h2>核验问题还不能看</h2><p class="field-hint">匹配成功后才能看到对方留下的问题并作答。先发布寻物，或打开消息里的匹配提示。</p></section>`;
-    } else if (!token()) {
-      claimHtml = `<section class="sheet"><h2>登录后继续</h2><p class="field-hint">登录后，若已匹配成功，才能回答核验问题。</p><button class="btn gold" type="button" id="to-login-claim">去登录</button></section>`;
-    }
-  } else if (!it.mine && it.kind === "lost" && it.status !== "claimed") {
-    claimHtml = `<section class="sheet"><h2>如何认领</h2><p class="field-hint">请发布或打开与它对上的招领。核验问题由捡到的人留下，在招领详情里回答。</p></section>`;
-  }
-  document.getElementById("view").innerHTML = `
-    <article class="card card-detail">${img}<div class="body">
-      <div class="tags"><span class="tag ${esc(it.kind)}">${kindName(it.kind)}</span><span class="tag">${esc((it.color || "") + (it.category_cn || ""))}</span></div>
-      <h2>${esc(it.title)}</h2>
-      <div class="meta">${esc(placeText(it))} · ${esc(it.time || "")} · ${esc(it.display_name || "")}</div>
-      <p>${esc(it.desc || "")}</p>
-      <div id="contact-box">${it.contact_locked
-        ? `<div class="lock" id="lock-line">${esc(lockText)}</div>`
-        : `<div class="open">联系方式：${esc(it.contact || "对方没有留下联系方式")}</div>`}</div>
-    </div></article>
-    ${claimHtml}
-    <button class="btn ghost" type="button" id="see">查看匹配</button>`;
-  const see = document.getElementById("see");
-  if (see) see.onclick = () => go("matches/" + encodeURIComponent(it.id));
-  const loginClaim = document.getElementById("to-login-claim");
-  if (loginClaim) loginClaim.onclick = () => go("login");
-  document.querySelectorAll(".review-card").forEach(card => {
-    card.querySelectorAll("[data-act]").forEach(btn => btn.onclick = async () => {
-      const act = btn.dataset.act;
-      btn.disabled = true;
-      try {
-        const res = await api("/api/claims/" + encodeURIComponent(card.dataset.claim) + "/review", {
-          method: "POST",
-          body: { action: act },
-        });
-        toast(act === "approve" ? "已通过" : "已标记不通过");
-        if (act === "approve") {
-          const host = document.getElementById("contact-box");
-          const shown = (res.item && res.item.contact) || "";
-          if (host) host.innerHTML = `<div class="open">联系方式：${esc(shown || "对方没有留下联系方式")}</div>`;
-        }
-        refreshBadge();
-        viewItem(itemId);
-      } catch (err) {
-        toast(err.message);
-        btn.disabled = false;
-      }
-    });
-  });
-  const form = document.getElementById("claim");
-  if (!form) return;
-  form.onsubmit = async (ev) => {
-    ev.preventDefault();
+  const connection = data.connection;
+  const controls = it.mine ? "" : connection?.status === "accepted"
+    ? '<button class="btn gold" id="chat-action">打开聊天</button>'
+    : connection?.status === "pending"
+    ? (connection.incoming ? '<button class="btn gold" id="requests">处理对方的申请</button>' : '<p>已申请，等待对方通过</p>')
+    : connection?.status === "rejected" ? '<p>添加申请未通过</p>' : '<button class="btn gold" id="add-peer">添加对方</button>';
+  const view = document.getElementById("view");
+  view.innerHTML = `<article class="card card-detail">
+    ${it.image ? `<img src="${esc(it.image)}" alt="物品照片">` : ""}
+    <div class="body"><span class="tag">${kindName(it.kind)}</span><h2>${esc(it.title)}</h2>
+    <p>${esc(it.desc === it.title ? "" : it.desc)}</p><p class="meta">${esc(it.display_name)} · ${esc(placeText(it))} · ${esc(it.time)}</p>
+    ${controls}</div></article>`;
+  const add = view.querySelector("#add-peer");
+  if (add) add.onclick = async () => {
     if (!token()) { go("login"); return; }
-    const answer = form.querySelector("[name=answer]");
+    add.disabled = true;
     try {
-      const res = await api("/api/items/" + encodeURIComponent(it.id) + "/claim", {
-        method: "POST",
-        body: { answer: answer.value },
-      });
-      const box = document.getElementById("claim-msg");
-      if (box) box.innerHTML = `<div class="okline" style="margin-top:12px">${esc(res.message)}</div>`;
-      toast(res.pending ? "已提交，等待确认" : (res.message || "已提交"));
-      refreshBadge();
-      viewItem(itemId);
-    } catch (err) { toast(err.message); }
+      await api("/api/items/" + encodeURIComponent(itemId) + "/connect", {method: "POST"});
+      await viewItem(itemId);
+    } catch (err) { add.disabled = false; toast(err.message); }
+  };
+  if (view.querySelector("#chat-action")) view.querySelector("#chat-action").onclick = () => go("chat/" + encodeURIComponent(connection.id));
+  if (view.querySelector("#requests")) view.querySelector("#requests").onclick = () => go("inbox");
+}
+
+let chatTimer;
+async function viewChat(key) {
+  if (!token()) { needLogin(); return; }
+  const path = "/api/connections/" + encodeURIComponent(key) + "/messages";
+  const current = () => parseRoute().name === "chat" && parseRoute().id === key;
+  const initial = await api(path);
+  if (!current()) return;
+  setChrome(initial.peer, "", true);
+  const view = document.getElementById("view");
+  view.innerHTML = `<section class="sheet"><h2>与 ${esc(initial.peer)} 聊天</h2>
+    <div id="history" aria-live="polite"></div>
+    <form id="compose"><label for="message">消息</label><textarea id="message" required maxlength="2000"></textarea>
+    <button class="btn gold">发送</button></form></section>`;
+  const history = view.querySelector("#history");
+  const paint = data => {
+    history.innerHTML = data.messages.map(m => `<p class="chat-line"><b>${m.mine ? "我" : esc(data.peer)}</b> <small>${esc(m.time)}</small><br>${esc(m.content)}</p>`).join("") || "<p>开始聊天吧。</p>";
+  };
+  paint(initial);
+  const poll = async () => {
+    if (!current() || !history.isConnected) return;
+    try { const data = await api(path); if (current()) paint(data); } catch (err) { if (current()) toast(err.message); }
+    if (current() && history.isConnected) chatTimer = setTimeout(poll, 3500);
+  };
+  chatTimer = setTimeout(poll, 3500);
+  view.querySelector("#compose").onsubmit = async ev => {
+    ev.preventDefault();
+    const field = view.querySelector("#message");
+    const button = ev.target.querySelector("button");
+    button.disabled = true;
+    try {
+      await api(path, {method: "POST", body: {content: field.value}});
+      field.value = "";
+      const data = await api(path);
+      if (current()) paint(data);
+    } catch (err) { toast(err.message); } finally { button.disabled = false; }
   };
 }
 
@@ -544,7 +482,7 @@ async function viewInbox() {
   if (!token()) { needLogin(); return; }
   const data = await api("/api/notifications");
   const notes = data.notifications || [];
-  const head = `<div class="section-label"><strong>我的消息</strong><span>匹配 · 核验 · 结果</span></div>`;
+  const head = `<div class="section-label"><strong>我的消息</strong><span>推荐 · 申请 · 聊天</span></div>`;
   document.getElementById("view").innerHTML = notes.length ? head + notes.map(n => {
       const kind = noteKind(n);
       const scoreBit = Number(n.score) > 0 ? ` · ${pct(n.score)}` : "";
@@ -553,13 +491,32 @@ async function viewInbox() {
       <div class="note-top"><span class="note-pill ${kind}">${noteKindLabel(kind)}</span><span class="meta">${esc(n.created_at || "")}${scoreBit}</span></div>
       <h2>${esc(n.title)}</h2><p>${esc(n.body)}</p>
     </a>`;
-    }).join("") : head + emptyState("还没有消息", "匹配、待确认、通过或不通过，都会出现在这里。");
+    }).join("") : head + emptyState("还没有消息", "新的招领推荐会出现在这里。");
+  const rows = await api("/api/connections");
+  if (parseRoute().name !== "inbox") return;
+  const contacts = rows.filter(c => c.status !== "rejected").map(c => {
+    const action = c.status === "accepted" ? `<a class="btn gold" href="#/chat/${encodeURIComponent(c.id)}">打开聊天</a>`
+      : c.incoming ? `<div class="row"><button class="btn gold" data-decision="accept">通过</button><button class="btn ghost" data-decision="reject">拒绝</button></div>`
+      : "<p>等待对方通过</p>";
+    return `<section class="sheet" data-peer="${esc(c.id)}"><h2>${esc(c.nickname)}</h2>
+      <a href="#/item/${encodeURIComponent(c.item_id)}">查看相关启事</a>${action}</section>`;
+  }).join("");
+  document.getElementById("view").insertAdjacentHTML("afterbegin", contacts);
+  document.querySelectorAll("[data-decision]").forEach(button => button.onclick = async () => {
+    button.disabled = true;
+    try {
+      await api("/api/connections/" + encodeURIComponent(button.closest("[data-peer]").dataset.peer) + "/review",
+        {method: "POST", body: {action: button.dataset.decision}});
+      await viewInbox();
+    } catch (err) { toast(err.message); button.disabled = false; }
+  });
   document.querySelectorAll("[data-read]").forEach(el => el.addEventListener("click", () => {
     api("/api/notifications/" + el.dataset.read + "/read", { method: "POST" }).then(refreshBadge).catch(() => {});
   }));
 }
 
 async function render() {
+  clearTimeout(chatTimer);
   const route = parseRoute();
   const view = document.getElementById("view");
   view.innerHTML = `<div class="empty muted">加载中…</div>`;
@@ -568,6 +525,7 @@ async function render() {
     else if (route.name === "register") authForm("register");
     else if (route.name === "publish") await viewPublish();
     else if (route.name === "inbox") await viewInbox();
+    else if (route.name === "chat" && route.id) await viewChat(route.id);
     else if (route.name === "matches" && route.id) await viewMatches(route.id);
     else if (route.name === "item" && route.id) await viewItem(route.id);
     else await viewHall();
@@ -593,6 +551,7 @@ async function boot() {
   document.querySelectorAll(".tabs button").forEach(btn => btn.onclick = () => go(btn.dataset.tab === "hall" ? "hall" : btn.dataset.tab));
   document.getElementById("back").onclick = () => history.length > 1 ? history.back() : go("hall");
   window.addEventListener("hashchange", render);
+  setInterval(() => { if (!document.hidden && token()) refreshBadge(); }, 15000);
   if (!location.hash) location.hash = "#/hall";
   else render();
 }

@@ -87,6 +87,25 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 
+class Connection(Base):
+    __tablename__ = "chat_connections"
+    # A canonical pair key keeps requests from either direction in one thread.
+    id: Mapped[str] = mapped_column(String(65), primary_key=True)
+    sender: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    recipient: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    item_id: Mapped[str] = mapped_column(ForeignKey("items.id"))
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    connection_id: Mapped[str] = mapped_column(ForeignKey("chat_connections.id"), index=True)
+    sender: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
 class Claim(Base):
     __tablename__ = "claims"
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
