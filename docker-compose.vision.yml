@@ -1,0 +1,9 @@
+services:
+  api:
+    volumes:
+      - type: bind
+        source: ${SHIXING_VISION_MODEL_FILE:-./models/cn_clip_vision.fp16.onnx}
+        target: /app/models/cn_clip_vision.fp16.onnx
+        read_only: true
+        bind:
+          create_host_path: false

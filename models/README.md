@@ -1,3 +1,3 @@
 # 模型权重不进仓库
-运行时把 cn_clip_vision.fp16.onnx（或 int8 回滚用）放到本目录。
-不要提交 .onnx 文件。
+
+基本 Compose 启动不需要模型。需要看图匹配时，准备与当前部署兼容的 Chinese-CLIP ViT-B/16 ONNX 权重，按[启动说明](../README.md#可选启用图像匹配)只读挂载。
