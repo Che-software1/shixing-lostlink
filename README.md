@@ -91,3 +91,7 @@ docker compose -f docker-compose.yml -f docker-compose.vision.yml up -d --build
 ## 协作约定
 
 改动在 PR 内审查；不自动合并、不自动部署。
+
+## 开源许可
+
+[MIT License](LICENSE) © 2026 拾星 LostLink 团队
