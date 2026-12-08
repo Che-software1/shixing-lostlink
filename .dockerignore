@@ -1,0 +1,11 @@
+.git
+.venv
+android/app/build
+android/build
+android/.gradle
+**/__pycache__
+**/*.pyc
+data/app_state.json
+data/uploads
+*.apk
+*.zip

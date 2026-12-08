@@ -1,0 +1,110 @@
+/* 团队页：与同学端同一套干净现代风 */
+.team-body { padding-bottom: 40px; }
+.team-body .toast { bottom: 16px; }
+.team-body main { padding-top: 16px; }
+
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.stat-card {
+  background: #fff;
+  border-radius: 14px;
+  padding: 14px 8px;
+  text-align: center;
+  box-shadow: none;
+  border: 1px solid var(--line);
+}
+.stat-card b {
+  display: block;
+  font-size: 26px;
+  line-height: 1.1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.stat-card span {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.chart-card {
+  background: #fff;
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: none;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+}
+.chart-card h2 {
+  margin: 0 0 2px;
+  font-size: 15px;
+}
+.chart-card p.sub {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 92px) minmax(0, 1fr) 36px;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.bar-row .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.bar-track {
+  height: 8px;
+  background: #eef2f7;
+  border-radius: 99px;
+  overflow: hidden;
+}
+.bar-fill {
+  height: 100%;
+  background: var(--primary);
+  border-radius: 99px;
+  min-width: 0;
+}
+.bar-fill.found { background: var(--found); }
+.bar-row .num {
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-note {
+  margin: 8px 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+@media (min-width: 760px) {
+  .team-body {
+    max-width: 720px;
+    margin: 0 auto;
+    min-height: 100vh;
+    box-shadow: 0 0 0 1px var(--line), 0 20px 60px rgba(17, 24, 39, 0.08);
+    background: var(--bg);
+  }
+  .team-body .toast {
+    width: min(720px, calc(100% - 32px));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+  .bar-row {
+    grid-template-columns: minmax(0, 140px) minmax(0, 1fr) 40px;
+  }
+}
