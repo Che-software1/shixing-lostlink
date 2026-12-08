@@ -1,4 +1,4 @@
-/* 拾星手机网页。启事存在共享服务器上，换一台手机登录同一个昵称也能看到。 */
+/* 拾星手机网页。启事存在共享服务器上，换一台手机登录同一个账号也能看到。 */
 const TOKEN_KEY = "shixing-token";
 let meta = null;
 let me = null;
@@ -93,7 +93,7 @@ async function refreshBadge() {
 }
 function needLogin() {
   document.getElementById("view").innerHTML = `
-    <section class="hero"><h1>先登录再发布</h1><p>大厅谁都能看。发布、消息和认领需要一个昵称。</p></section>
+    <section class="hero"><h1>先登录再发布</h1><p>大厅谁都能看。登录后才能发布、收消息和认领。</p></section>
     <div class="stack">
       <button class="btn gold" type="button" id="to-login">登录</button>
       <button class="btn ghost" type="button" id="to-reg">注册</button>
@@ -103,54 +103,130 @@ function needLogin() {
 }
 
 function newPasswordOk(password) {
-  return password.length >= 8 && /[A-Za-z]/.test(password) && /[0-9]/.test(password);
+  return password.length >= 8 && password.length <= 128 && /[A-Za-z]/.test(password) && /[0-9]/.test(password);
 }
 
 function authForm(mode) {
-  const title = mode === "register" ? "注册" : "登录";
-  setChrome(title, "昵称即可，不用短信", false);
+  const registering = mode === "register";
+  const secure = location.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  const title = registering ? "创建拾星账号" : "登录拾星";
+  const description = registering ? "注册后用学号登录，不用另取昵称。" : "新账号用学号登录；旧账号可切换为昵称登录。";
+  setChrome(registering ? "注册" : "登录", "", false);
+  const identity = registering ? `
+    <label for="auth-name">姓名</label>
+    <input id="auth-name" name="real_name" autocomplete="name" required minlength="2" maxlength="50" placeholder="请输入姓名">
+    <label for="auth-student">学号</label>
+    <input id="auth-student" name="student_id" autocomplete="username" autocapitalize="characters" spellcheck="false" required minlength="4" maxlength="24" placeholder="请输入学号">
+    <label for="auth-phone">手机号</label>
+    <input id="auth-phone" name="phone" type="tel" autocomplete="tel" required maxlength="24" placeholder="请输入手机号" aria-describedby="auth-phone-hint">
+    <p id="auth-phone-hint" class="field-hint">非中国大陆手机号请加国际区号（如 +65）。</p>
+    <label for="auth-qq">QQ 号</label>
+    <input id="auth-qq" name="qq" inputmode="numeric" pattern="[1-9][0-9]{4,11}" required minlength="5" maxlength="12" placeholder="请输入 QQ 号">` : `
+    <label for="auth-method">登录方式</label>
+    <select id="auth-method" name="method">
+      <option value="student">学号登录</option>
+      <option value="nickname">昵称登录（旧账号）</option>
+    </select>
+    <label id="auth-identifier-label" for="auth-identifier">学号</label>
+    <input id="auth-identifier" name="identifier" required maxlength="24" autocomplete="username" spellcheck="false" placeholder="请输入学号">`;
   document.getElementById("view").innerHTML = `
-    <section class="hero"><h1>${title}</h1><p>同一个昵称可以在别的手机上登录，看到同一批启事。</p></section>
-    <form id="auth" class="sheet form-sheet">
-      <label>昵称</label>
-      <input name="nickname" required minlength="2" maxlength="20" placeholder="例如：小林" autocomplete="username">
-      <label>密码</label>
-      <input name="password" required minlength="${mode === "register" ? "8" : "1"}" type="password" placeholder="${mode === "register" ? "至少 8 位，需同时包含字母和数字" : "请输入密码"}" autocomplete="${mode === "register" ? "new-password" : "current-password"}">
-      ${mode === "register" ? `<label>联系方式（可先不填，认领通过后才给对方看）</label><input name="contact" placeholder="微信或手机">` : ""}
-      <div style="height:16px"></div>
-      <button class="btn gold" type="submit">${title}</button>
+    <section class="hero"><h1>${title}</h1><p>${description}</p></section>
+    <form id="auth" class="sheet form-sheet account-form">
+      <p class="hint account-transport" id="auth-transport" role="status" hidden>当前连接不是 HTTPS。请通过安全地址注册或使用学号登录。</p>
+      <fieldset id="auth-fields" class="account-fields">
+        ${identity}
+        <label for="auth-password">密码</label>
+        <input id="auth-password" name="password" required minlength="${registering ? 8 : 1}" ${registering ? 'maxlength="128" aria-describedby="auth-password-hint"' : ""} type="password" autocomplete="${registering ? "new-password" : "current-password"}" placeholder="${registering ? "设置密码" : "请输入密码"}">
+        ${registering ? '<p id="auth-password-hint" class="field-hint">8 到 128 位，至少包含一个字母和一个数字。</p><p class="field-hint account-privacy">注册资料不会显示在大厅、启事或消息里。发布启事时，可另外填写愿意在认领通过后分享的联系方式。</p>' : ""}
+        <p class="hint account-error" id="auth-error" role="alert" hidden></p>
+        <button class="btn gold" id="auth-submit" type="submit">${registering ? "注册并登录" : "登录"}</button>
+      </fieldset>
     </form>
     <div class="stack">
-      <button class="btn ghost" type="button" id="switch">${mode === "register" ? "已有昵称，去登录" : "没有账号，去注册"}</button>
+      <button class="btn ghost" type="button" id="switch">${registering ? "已有账号，去登录" : "没有账号，去注册"}</button>
       <p class="note" id="app-server"></p>
     </div>`;
-  document.getElementById("switch").onclick = () => go(mode === "register" ? "login" : "register");
-  const extra = document.getElementById("app-server");
-  if (navigator.userAgent.indexOf("ShixingApp") >= 0) {
-    extra.innerHTML = `<a href="shixing://change-server">更换服务器地址</a>`;
+  document.getElementById("switch").onclick = () => go(registering ? "login" : "register");
+  if (navigator.userAgent.includes("ShixingApp")) {
+    document.getElementById("app-server").innerHTML = '<a href="shixing://change-server">更换服务器地址</a>';
   }
-  document.getElementById("auth").onsubmit = async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(ev.target);
-    const password = String(fd.get("password") || "");
-    if (mode === "register" && !newPasswordOk(password)) {
-      toast("密码至少 8 位，并且要同时包含字母和数字");
-      return;
+  const form = document.getElementById("auth");
+  const method = document.getElementById("auth-method");
+  const notice = document.getElementById("auth-transport");
+  const submit = document.getElementById("auth-submit");
+  const passwordInput = document.getElementById("auth-password");
+  const error = document.getElementById("auth-error");
+  let submitting = false;
+  function showError(message) {
+    error.textContent = message;
+    error.hidden = !message;
+  }
+  function updateAccess() {
+    const student = registering || method.value === "student";
+    const blocked = student && !secure;
+    notice.hidden = !blocked;
+    submit.disabled = blocked || submitting;
+    if (registering) {
+      document.getElementById("auth-fields").disabled = blocked;
+    } else {
+      const identifier = document.getElementById("auth-identifier");
+      const label = student ? "学号" : "昵称";
+      document.getElementById("auth-identifier-label").textContent = label;
+      identifier.placeholder = "请输入" + label;
+      identifier.maxLength = student ? 24 : 40;
+      identifier.autocapitalize = student ? "characters" : "none";
+      identifier.disabled = blocked;
+      passwordInput.disabled = blocked;
     }
+  }
+  if (method) {
+    if (!secure) method.value = "nickname";
+    method.onchange = () => { showError(""); updateAccess(); };
+  }
+  updateAccess();
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (submitting || submit.disabled) return;
+    showError("");
+    const fd = new FormData(form);
+    const read = name => String(fd.get(name) ?? "");
+    const password = read("password");
+    let endpoint, body;
+    if (registering) {
+      const real_name = read("real_name").trim();
+      const student_id = read("student_id").trim();
+      const phone = read("phone").trim();
+      const qq = read("qq").trim();
+      if (Array.from(real_name).length < 2) { showError("请填写姓名"); return; }
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]{2,22}[A-Za-z0-9]$/.test(student_id)) {
+        showError("学号须为 4 到 24 位字母、数字或中间带连字符"); return;
+      }
+      if (!newPasswordOk(password)) {
+        showError("密码须为 8 到 128 位，并且同时包含字母和数字"); return;
+      }
+      endpoint = "/api/auth/register";
+      body = { real_name, student_id, phone, qq, password };
+    } else if (method.value === "student") {
+      endpoint = "/api/auth/student-login";
+      body = { student_id: read("identifier").trim(), password };
+    } else {
+      endpoint = "/api/auth/login";
+      body = { nickname: read("identifier").trim(), password };
+    }
+    submitting = true;
+    updateAccess();
     try {
-      const data = await api(mode === "register" ? "/api/auth/register" : "/api/auth/login", {
-        method: "POST",
-        body: {
-          nickname: fd.get("nickname"),
-          password,
-          contact: fd.get("contact") || "",
-        },
-      });
+      const data = await api(endpoint, { method: "POST", body });
       setToken(data.token);
       me = data.user;
-      toast(mode === "register" ? "注册成功" : "已登录");
+      toast(registering ? "注册成功" : "已登录");
       go("hall");
-    } catch (err) { toast(err.message); }
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      submitting = false;
+      updateAccess();
+    }
   };
 }
 

@@ -889,3 +889,9 @@ input[type="file"] {
   .btn, .card { transition: none; }
   .btn:active, a.card:active { transform: none; }
 }
+
+.account-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.account-fields > .btn { width: 100%; margin-top: 16px; }
+.account-transport { margin: 0 0 12px; }
+.account-error, .account-privacy { margin: 12px 0 0; }
+.account-privacy { padding: 10px 12px; border-radius: 10px; background: var(--primary-soft); }
