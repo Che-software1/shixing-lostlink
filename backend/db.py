@@ -59,8 +59,9 @@ class Item(Base):
     desc: Mapped[str] = mapped_column(Text, default="")
     detail: Mapped[str] = mapped_column(Text, default="")
     place: Mapped[str] = mapped_column(String(120), default="")
-    spot: Mapped[str] = mapped_column(String(40), default="")
+    spot: Mapped[str] = mapped_column(String(80), default="")
     verify_question: Mapped[str] = mapped_column(Text, default="")
+    when_label: Mapped[str] = mapped_column(String(20), default="")
     time: Mapped[str] = mapped_column(String(32), default="")
     image: Mapped[str] = mapped_column(String(200), default="")
     contact: Mapped[str] = mapped_column(String(80), default="")
@@ -100,22 +101,60 @@ class Claim(Base):
     claimer: Mapped[User] = relationship()
 
 
+class QqReveal(Base):
+    """谁在什么时候查看了哪条启事的 QQ。用于每小时条数限制。"""
+    __tablename__ = "qq_reveals"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    viewer_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    item_id: Mapped[str] = mapped_column(String(40), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, index=True)
+
+
+def _add_column(conn, table: str, column: str, ddl: str, existing: set[str]) -> None:
+    from sqlalchemy import text
+    if column in existing:
+        return
+    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {ddl}"))
+
+
 def migrate_schema() -> None:
     """给已有库加列，不删数据、不重建表。"""
-    from sqlalchemy import text
+    from sqlalchemy import inspect, text
+    insp = inspect(engine)
+    if not insp.has_table("users"):
+        return
     with engine.begin() as conn:
-        conn.execute(text("ALTER TABLE items ADD COLUMN IF NOT EXISTS img_vec TEXT DEFAULT ''"))
-        conn.execute(text("ALTER TABLE items ADD COLUMN IF NOT EXISTS verify_question TEXT DEFAULT ''"))
-        conn.execute(text("ALTER TABLE items ALTER COLUMN place TYPE VARCHAR(120)"))
-        conn.execute(text("ALTER TABLE claims ADD COLUMN IF NOT EXISTS match_item_id VARCHAR(40) DEFAULT ''"))
-        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN DEFAULT FALSE"))
-        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS real_name VARCHAR(50)"))
-        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS student_id VARCHAR(24)"))
-        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(16)"))
-        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS qq VARCHAR(12)"))
+        if engine.dialect.name == "postgresql":
+            conn.execute(text("ALTER TABLE items ADD COLUMN IF NOT EXISTS img_vec TEXT DEFAULT ''"))
+            conn.execute(text("ALTER TABLE items ADD COLUMN IF NOT EXISTS verify_question TEXT DEFAULT ''"))
+            conn.execute(text("ALTER TABLE items ADD COLUMN IF NOT EXISTS when_label VARCHAR(20) DEFAULT ''"))
+            conn.execute(text("ALTER TABLE items ALTER COLUMN place TYPE VARCHAR(120)"))
+            conn.execute(text("ALTER TABLE items ALTER COLUMN spot TYPE VARCHAR(80)"))
+            conn.execute(text("ALTER TABLE claims ADD COLUMN IF NOT EXISTS match_item_id VARCHAR(40) DEFAULT ''"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN DEFAULT FALSE"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS real_name VARCHAR(50)"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS student_id VARCHAR(24)"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(16)"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS qq VARCHAR(12)"))
+        else:
+            tables = {
+                "items": {c["name"] for c in insp.get_columns("items")} if insp.has_table("items") else set(),
+                "users": {c["name"] for c in insp.get_columns("users")},
+                "claims": {c["name"] for c in insp.get_columns("claims")} if insp.has_table("claims") else set(),
+            }
+            _add_column(conn, "items", "img_vec", "img_vec TEXT DEFAULT ''", tables["items"])
+            _add_column(conn, "items", "verify_question", "verify_question TEXT DEFAULT ''", tables["items"])
+            _add_column(conn, "items", "when_label", "when_label VARCHAR(20) DEFAULT ''", tables["items"])
+            _add_column(conn, "claims", "match_item_id", "match_item_id VARCHAR(40) DEFAULT ''", tables["claims"])
+            _add_column(conn, "users", "is_admin", "is_admin BOOLEAN DEFAULT 0", tables["users"])
+            _add_column(conn, "users", "real_name", "real_name VARCHAR(50)", tables["users"])
+            _add_column(conn, "users", "student_id", "student_id VARCHAR(24)", tables["users"])
+            _add_column(conn, "users", "phone", "phone VARCHAR(16)", tables["users"])
+            _add_column(conn, "users", "qq", "qq VARCHAR(12)", tables["users"])
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_student_id ON users (student_id)"))
         conn.execute(text("UPDATE users SET is_admin = FALSE WHERE is_admin IS NULL"))
         conn.execute(text("UPDATE items SET verify_question = '' WHERE verify_question IS NULL"))
+        conn.execute(text("UPDATE items SET when_label = '' WHERE when_label IS NULL"))
         conn.execute(text("UPDATE claims SET match_item_id = '' WHERE match_item_id IS NULL"))
 
 
