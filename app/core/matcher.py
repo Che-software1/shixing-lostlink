@@ -101,6 +101,10 @@ def _color_hist(path: str) -> np.ndarray | None:
     return hist
 
 
+def known_category(category: str | None) -> bool:
+    return bool(category and category != "other")
+
+
 def vision_cosine_score(cos: float) -> float:
     """把视觉余弦映射到 [0, 1]。低于 floor 视为不像，接近 0.95 才算很像。"""
     return float(np.clip((float(cos) - VISION_COS_FLOOR) / VISION_COS_SPAN, 0.0, 1.0))
@@ -252,7 +256,7 @@ class Matcher:
     def pair_features(self, q: Query, it: Item) -> np.ndarray:
         f = np.zeros(len(FEATURE_NAMES), dtype=np.float32)
 
-        f[0] = 1.0 if (q.category and it.category == q.category) else 0.0
+        f[0] = 1.0 if (known_category(q.category) and it.category == q.category) else 0.0
 
         f[1] = color_affinity(q.color, it.color)
 
@@ -273,14 +277,14 @@ class Matcher:
             f[4] = vision_cosine_score(float(np.dot(q.img_vec, it.img_vec)))
             # 双方都填了品类且不一致时，不用看图分。避免「银色钥匙 vs 银色眼镜」这类
             # 卡在校准下限附近的跨品类对仍被标成「照片相似」。
-            if q.category and it.category and q.category != it.category:
+            if known_category(q.category) and known_category(it.category) and q.category != it.category:
                 f[4] = 0.0
         else:
             hist = image_color_similarity(q.image, it.image)
             # 压到 0.42 以下，避免两张深色图仅靠颜色分布就超过通知线。
             if hist is not None:
                 f[4] = hist * 0.42
-                if q.category and it.category and q.category != it.category:
+                if known_category(q.category) and known_category(it.category) and q.category != it.category:
                     f[4] = 0.0
         if q.txt_vec is not None and it.img_vec is not None:
             f[5] = float(np.dot(q.txt_vec, it.img_vec))
@@ -306,9 +310,9 @@ class Matcher:
         F = np.stack([self.pair_features(q, it) for it in self.items])
         s = self.score(F)
         # 品类都写了却对不上时，不让「都是银色 / 颜色分布接近」单独冲过通知线。
-        if q.category:
+        if known_category(q.category):
             for i, it in enumerate(self.items):
-                if it.category and it.category != q.category:
+                if known_category(it.category) and it.category != q.category:
                     s[i] *= 0.5
         # 同品类（或未填品类）且双方有图：绝对余弦小加成 + 相对第二名的间隔加成；
         # 比池内最佳明显更差的照片降权。用于压「同色同品类假图」并稳住裁剪/模糊查询。
@@ -317,13 +321,14 @@ class Matcher:
             for i, it in enumerate(self.items):
                 if it.img_vec is None:
                     continue
-                if q.category and it.category and q.category != it.category:
+                if known_category(q.category) and known_category(it.category) and q.category != it.category:
                     continue
                 pool.append((i, float(np.dot(q.img_vec, it.img_vec))))
             best_cos = max((c for _, c in pool), default=None)
+            leader = max(pool, key=lambda entry: entry[1])[0] if pool else None
+            runner_up = max((c for i, c in pool if i != leader), default=VISION_COS_FLOOR)
             for i, cos in pool:
-                others = [c for j, c in pool if j != i]
-                second = max(others) if others else VISION_COS_FLOOR
+                second = runner_up if i == leader else best_cos
                 abs_b = 0.02 * max(0.0, (cos - VISION_COS_FLOOR) / VISION_COS_SPAN)
                 rel_b = 0.04 * max(0.0, cos - second)
                 s[i] = min(1.0, float(s[i]) + abs_b + rel_b)
