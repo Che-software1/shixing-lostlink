@@ -395,7 +395,7 @@ async function viewHall() {
         <input type="date" name="date_to" value="${esc(state.date_to)}" aria-label="结束日期">
       </div>
       <div class="filter-actions">
-        <input class="search" name="q" value="${esc(state.q)}" placeholder="支持类别与描述搜索" aria-label="搜索失物信息">
+        <input class="search" name="q" value="${esc(state.q)}" placeholder="搜类别、关键词，或描述物品特征" aria-label="搜索失物信息">
         <button class="btn gold" type="submit">搜索</button>
         <button class="btn ghost" type="button" id="reset-filters">重置</button>
       </div>
@@ -405,15 +405,19 @@ async function viewHall() {
       <button type="button" data-kind="lost" aria-pressed="${state.kind === "lost"}" class="${state.kind === "lost" ? "on" : ""}">丢失</button>
     </div>
     <p class="count-line"><span id="hall-kind-label">${state.kind === "found" ? "拾到信息" : "丢失信息"}</span><span>共 <strong id="hall-count">0</strong> 条</span></p>
+    <p class="field-hint" id="search-note" hidden>已按本地语义相似度排序；结果均来自真实启事。</p>
     <div id="list"></div>`;
   const form = document.getElementById("filters");
   const whenSelect = form.querySelector("[name=when]");
   const dateRange = document.getElementById("date-range");
   whenSelect.onchange = () => { dateRange.hidden = whenSelect.value !== "range"; };
   let lastItems = [];
-  const paint = (items, total) => {
+  let lastSearchMode = "exact";
+  const paint = (items, total, searchMode = lastSearchMode) => {
     lastItems = items;
+    lastSearchMode = searchMode;
     document.getElementById("hall-count").textContent = String(total);
+    document.getElementById("search-note").hidden = searchMode !== "semantic";
     const filtered = state.category || state.place || state.when || state.q;
     document.getElementById("list").innerHTML = items.length
       ? renderStacks(items)
@@ -427,7 +431,7 @@ async function viewHall() {
         const key = btn.dataset.stackKey;
         if (expandedStacks.has(key)) expandedStacks.delete(key);
         else expandedStacks.add(key);
-        paint(lastItems, total);
+        paint(lastItems, total, lastSearchMode);
       };
     });
   };
@@ -457,7 +461,7 @@ async function viewHall() {
       params.set("date_to", state.date_to);
     } else if (state.when) params.set("days", state.when);
     const data = await api("/api/items?" + params.toString());
-    paint(data.items || [], data.total || 0);
+    paint(data.items || [], data.total || 0, data.search_mode || "exact");
   };
   form.onsubmit = (ev) => { ev.preventDefault(); reload().catch(err => toast(err.message)); };
   document.getElementById("reset-filters").onclick = () => {
@@ -896,6 +900,7 @@ async function boot() {
   else render();
 }
 boot();
+
 
 
 

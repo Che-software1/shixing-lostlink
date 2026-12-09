@@ -27,7 +27,7 @@ if str(ROOT) not in sys.path:
 
 from app.core import lexicon as LX
 from app.core.encoder import VISION_EMBED_VERSION, as_vec, vec_to_text
-from app.core.matcher import Item as EngineItem, Matcher, Query
+from app.core.matcher import Item as EngineItem, Matcher, Query, text_semantic_score
 from app.core.text_encoder import MODEL_ID as TEXT_MODEL_ID, TEXT_EMBED_VERSION, BgeTextEncoder
 from backend.db import Claim, Item, Notification, QqReveal, SessionLocal, SessionToken, User, init_db
 
@@ -1000,9 +1000,10 @@ def list_items(
             if (start is None or _event_dt(row).date() >= start.date())
             and (end is None or _event_dt(row).date() <= end.date())
         ]
+    search_mode = "exact"
     if q and q.strip():
         needle = q.strip()
-        rows = [
+        exact_rows = [
             row for row in rows
             if needle in " ".join([
                 row.title or "", row.desc or "", row.place or "", row.spot or "",
@@ -1010,6 +1011,33 @@ def list_items(
                 LX.category_group_name(row.category),
             ])
         ]
+        if exact_rows:
+            rows = exact_rows
+        elif _text_ready and _text_encoder is not None:
+            # Follow the grounded-search pattern: the local model only ranks real
+            # database rows; it cannot invent a result or access arbitrary data.
+            query_vector = encode_text(needle, "", "", query=True)
+            ranked: list[tuple[float, Item]] = []
+            search_rows = [row for row in rows if not kind or row.kind == kind]
+            for row in search_rows:
+                candidate_vector = as_vec(getattr(row, "txt_vec", None))
+                if candidate_vector is None:
+                    candidate_vector = encode_text(row.title, row.desc, row.detail)
+                if query_vector is None or candidate_vector is None:
+                    continue
+                if query_vector.shape != candidate_vector.shape:
+                    continue
+                cosine = float(query_vector @ candidate_vector)
+                semantic = text_semantic_score(cosine)
+                # Keep a conservative floor to avoid presenting merely topical matches.
+                if semantic >= 0.35:
+                    ranked.append((semantic, row))
+            ranked.sort(key=lambda pair: pair[0], reverse=True)
+            rows = [row for _score, row in ranked]
+            if rows:
+                search_mode = "semantic"
+        else:
+            rows = exact_rows
     counts = {
         "found": sum(1 for row in rows if row.kind == "found"),
         "lost": sum(1 for row in rows if row.kind == "lost"),
@@ -1020,6 +1048,7 @@ def list_items(
         "items": [public_item(db, row, viewer) for row in rows],
         "total": len(rows),
         "counts": counts,
+        "search_mode": search_mode,
     }
 
 
