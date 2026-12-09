@@ -64,7 +64,7 @@ def model_path() -> Path:
 
 def preprocess_image(image: str | Image.Image) -> np.ndarray:
     from PIL import ImageOps
-    im = Image.open(image) if isinstance(image, str) else image
+    im = Image.open(image) if isinstance(image, str) else image.copy()
     im = ImageOps.exif_transpose(im).convert("RGB")
     width, height = im.size
     if width == height:
@@ -84,7 +84,26 @@ def preprocess_image(image: str | Image.Image) -> np.ndarray:
     return (arr - CLIP_MEAN) / CLIP_STD
 
 
-VISION_EMBED_VERSION = "cnclip-vitb16-fp16-center-1"
+def preprocess_image_views(image: str | Image.Image) -> np.ndarray:
+    """Encode a standard center crop and a full-frame view so edge-positioned items remain visible."""
+    from PIL import Image, ImageOps
+
+    source = Image.open(image) if isinstance(image, str) else image.copy()
+    source = ImageOps.exif_transpose(source).convert("RGB")
+    full_frame = ImageOps.pad(
+        source,
+        (IMAGE_SIZE, IMAGE_SIZE),
+        method=Image.BICUBIC,
+        color=(127, 127, 127),
+        centering=(0.5, 0.5),
+    )
+    return np.concatenate(
+        (preprocess_image(source), preprocess_image(full_frame)),
+        axis=0,
+    )
+
+
+VISION_EMBED_VERSION = "cnclip-vitb16-center-fullframe-2"
 
 
 class ClipEncoder:
@@ -130,11 +149,12 @@ class ClipEncoder:
         out = []
         for i in range(0, len(images), batch_size):
             chunk = images[i:i + batch_size]
-            pixels = np.concatenate([preprocess_image(im) for im in chunk], axis=0)
+            pixels = np.concatenate([preprocess_image_views(im) for im in chunk], axis=0)
             with self._infer_lock:
                 feat = self.session.run([self.output_name], {self.input_name: pixels})[0]
-            out.append(feat.astype(np.float32))
-        return l2norm(np.concatenate(out, axis=0).astype(np.float32))
+            views = l2norm(feat.astype(np.float32)).reshape(len(chunk), 2, -1)
+            out.append(l2norm(views.mean(axis=1)))
+        return np.concatenate(out, axis=0).astype(np.float32)
 
     def encode_texts(self, texts: Sequence[str], batch_size: int = 16) -> np.ndarray:
         """当前部署只加载视觉塔，文向量留空，避免假装有跨模态编码。"""
