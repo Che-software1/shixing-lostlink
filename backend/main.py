@@ -1048,6 +1048,12 @@ def publish(
     if color and color not in LX.COLOR_RGB:
         raise HTTPException(400, "请选择列表里的颜色")
     place, spot = resolve_place(kind, place, place_text, spot)
+    clean_desc = (desc or "").strip()
+    has_image = image is not None and bool(image.filename)
+    if kind == "found" and not clean_desc:
+        raise HTTPException(400, "捡到的东西请填写基本描述")
+    if kind == "found" and not has_image:
+        raise HTTPException(400, "捡到的东西请上传照片")
     question = normalize_verify_question(kind, verify_question)
     event_time, when_label = resolve_when(when_label, time)
     item_id = new_id("it")
@@ -1061,7 +1067,7 @@ def publish(
         id=item_id, owner_id=user.id, kind=kind, category=category,
         category_cn=category_cn, color=color,
         title=(title or "").strip()[:40] or category_cn[:40],
-        desc=(desc or "").strip()[:500], detail=(detail or "").strip()[:200],
+        desc=clean_desc[:500], detail=(detail or "").strip()[:200],
         place=place, spot=spot, time=event_time, when_label=when_label,
         image=image_field, contact=saved_contact, status="open",
         synthetic=False, display_name=user.nickname,
