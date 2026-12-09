@@ -1162,3 +1162,95 @@ input[type="file"] {
   line-height: 1.55;
   text-align: center;
 }
+
+/* Clearer hierarchy for the campus feed and stronger image presentation. */
+.hero {
+  border-color: rgba(37, 99, 235, 0.12);
+  background:
+    radial-gradient(ellipse at 100% 0%, rgba(96, 165, 250, 0.18), transparent 48%),
+    linear-gradient(145deg, #ffffff 0%, #f5f8ff 100%);
+  box-shadow: 0 10px 28px rgba(31, 59, 99, 0.07);
+  padding: 22px 18px 18px;
+}
+
+.hero::after {
+  content: "";
+  position: absolute;
+  width: 118px;
+  height: 118px;
+  right: -52px;
+  bottom: -64px;
+  border: 1px solid rgba(37, 99, 235, 0.13);
+  border-radius: 50%;
+  box-shadow: 0 0 0 16px rgba(37, 99, 235, 0.035), 0 0 0 32px rgba(37, 99, 235, 0.025);
+  pointer-events: none;
+}
+
+.hero h1 {
+  max-width: 18em;
+  font-size: clamp(23px, 6vw, 29px);
+  letter-spacing: -0.035em;
+}
+
+.hero p { max-width: 36em; }
+
+.hero .row {
+  position: relative;
+  z-index: 1;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.hero .btn { min-height: 46px; border-radius: 13px; }
+
+.filter-card {
+  border-color: rgba(31, 59, 99, 0.09);
+  box-shadow: 0 5px 18px rgba(31, 59, 99, 0.045);
+}
+
+.card {
+  border-color: rgba(31, 59, 99, 0.1);
+  border-radius: 17px;
+  box-shadow: 0 4px 14px rgba(31, 59, 99, 0.045);
+}
+
+.card-row {
+  grid-template-columns: 104px minmax(0, 1fr);
+  min-height: 112px;
+}
+
+.card-row > img,
+.card-row > .ph {
+  width: 104px;
+  min-height: 112px;
+  background: #edf2f8;
+}
+
+.card-row > img { object-position: center; }
+
+.card-detail > img {
+  aspect-ratio: 16 / 10;
+  max-height: 300px;
+  object-fit: contain;
+  background: #f1f5f9;
+}
+
+.card-detail .body { padding: 17px; }
+
+.tag {
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.section-label { margin: 20px 2px 10px; }
+
+.tabs button {
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+@media (min-width: 720px) {
+  main { max-width: 760px; margin: 0 auto; }
+  .hero { padding: 28px 26px 24px; }
+  .card-row { grid-template-columns: 128px minmax(0, 1fr); min-height: 128px; }
+  .card-row > img, .card-row > .ph { width: 128px; min-height: 128px; }
+}
