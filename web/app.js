@@ -526,14 +526,14 @@ function viewPublish() {
       <div class="tax-chips" id="whens">${whens.map(name => `<button type="button" class="pick" data-when="${esc(name)}">${esc(name)}</button>`).join("")}</div>
       <label for="color">颜色（选填）</label>
       <select id="color"><option value="">不填写</option>${(meta.colors || []).map(c => `<option>${esc(c)}</option>`).join("")}</select>
-      <label for="desc">描述（选填）</label>
+      <label for="desc" id="desc-label">描述（选填）</label>
       <textarea id="desc" maxlength="500" placeholder="补充颜色、特征或经过。大厅只显示一行。"></textarea>
       <div id="found-question-block" class="verify-panel" hidden>
         <label for="verify_question">核验问题（选填）</label>
         <input id="verify_question" maxlength="120" placeholder="例如：伞柄上贴了什么？">
         <p class="field-hint">匹配成功后，对方可以回答。QQ 查看是另一条联系路径，不依赖这个问题。</p>
       </div>
-      <label>照片（选填）</label>
+      <label id="image-label">照片（选填）</label>
       <div class="file"><button class="btn ghost" type="button" id="pick">从相册选择</button><span class="meta" id="fname">还没选</span></div>
       <input id="image" type="file" accept="image/*">
       <img id="preview" class="preview" alt="" hidden>
@@ -547,11 +547,15 @@ function viewPublish() {
   const kindHint = document.getElementById("kind-hint");
   const placeLabel = document.getElementById("place-label");
   const qBlock = document.getElementById("found-question-block");
+  const descLabel = document.getElementById("desc-label");
+  const imageLabel = document.getElementById("image-label");
   const customWrap = document.getElementById("custom-wrap");
   const placeTextWrap = document.getElementById("place-text-wrap");
   const syncKind = () => {
     const found = kind === "found";
     qBlock.hidden = !found;
+    descLabel.textContent = found ? "描述 *" : "描述（选填）";
+    imageLabel.textContent = found ? "照片 *" : "照片（选填）";
     placeLabel.textContent = found ? "地点 *" : "地点（选填）";
     kindHint.textContent = found
       ? "捡到的东西要填写地点。对方可以在详情里查看你的 QQ，也可以回答核验问题。"
@@ -591,6 +595,8 @@ function viewPublish() {
     ev.preventDefault();
     if (!category) { toast("请选择物品类别"); return; }
     if (kind === "found" && !place) { toast("捡到的东西请填写地点"); return; }
+    if (kind === "found" && !document.getElementById("desc").value.trim()) { toast("捡到的东西请填写基本描述"); return; }
+    if (kind === "found" && !document.getElementById("image").files.length) { toast("捡到的东西请上传照片"); return; }
     if (place === "其他" && !document.getElementById("place-text").value.trim()) {
       toast("选择「其他」时请填写具体地点"); return;
     }
