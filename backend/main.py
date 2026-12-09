@@ -1081,6 +1081,62 @@ def publish(
     }
 
 
+@app.delete("/api/items/{item_id}")
+def delete_item(
+    item_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+):
+    """本人删除自己的启事，同时清理该启事关联的提醒、核验和 QQ 查看记录。"""
+    item = db.get(Item, item_id)
+    if item is None or item.owner_id != user.id:
+        raise HTTPException(404, "没有这条启事")
+
+    photo_path = uploaded_photo_path(item.image)
+    linked_notifications = (
+        db.query(Notification)
+        .filter((Notification.item_id == item.id) | (Notification.match_item_id == item.id))
+        .all()
+    )
+    counterpart_ids = set()
+    for note in linked_notifications:
+        if "匹配到了" not in (note.title or ""):
+            continue
+        counterpart_id = note.item_id if note.match_item_id == item.id else note.match_item_id
+        if counterpart_id and counterpart_id != item.id:
+            counterpart_ids.add(counterpart_id)
+
+    db.query(Notification).filter(
+        (Notification.item_id == item.id) | (Notification.match_item_id == item.id)
+    ).delete(synchronize_session=False)
+    db.query(Claim).filter(
+        (Claim.item_id == item.id) | (Claim.match_item_id == item.id)
+    ).delete(synchronize_session=False)
+    db.query(QqReveal).filter(QqReveal.item_id == item.id).delete(synchronize_session=False)
+    db.delete(item)
+
+    # If this was the counterpart's only automatic match, clear the stale
+    # "待确认" state. Keep it matched when another live match still exists.
+    for counterpart_id in counterpart_ids:
+        counterpart = db.get(Item, counterpart_id)
+        if counterpart is None or counterpart.status != "matched":
+            continue
+        remaining_match = db.query(Notification.id).filter(
+            Notification.title.like("%匹配到了%"),
+            (Notification.item_id == counterpart.id) | (Notification.match_item_id == counterpart.id),
+        ).first()
+        if remaining_match is None:
+            counterpart.status = "open"
+
+    db.commit()
+    if photo_path is not None:
+        try:
+            photo_path.unlink(missing_ok=True)
+        except OSError as exc:
+            print(f"could not remove uploaded photo for item {item_id}: {exc.__class__.__name__}", flush=True)
+    return {"ok": True, "deleted_id": item_id}
+
+
 @app.post("/api/items/{item_id}/reveal-qq")
 def reveal_qq(item_id: str, user: User = Depends(current_user), db: Session = Depends(db_session)):
     """详情里查看发布者 QQ。大厅接口不返回 QQ。同一用户每小时最多新查看 3 条。"""
@@ -1126,6 +1182,18 @@ def save_upload(upload: UploadFile, item_id: str) -> str:
         dest.unlink(missing_ok=True)
         raise HTTPException(400, "图片请小于 5 MB")
     return f"data/uploads/{dest.name}"
+
+
+def uploaded_photo_path(image_field: str | None) -> Path | None:
+    """Resolve only this app's upload paths; never delete bundled or arbitrary files."""
+    raw = str(image_field or "").replace("\\", "/").lstrip("/")
+    if not (raw.startswith("data/uploads/") or raw.startswith("uploads/")):
+        return None
+    root = UPLOAD_DIR.resolve()
+    candidate = (UPLOAD_DIR / Path(raw).name).resolve()
+    if candidate.parent != root:
+        return None
+    return candidate
 
 
 def note_public(note: Notification) -> dict:
@@ -1346,3 +1414,5 @@ def api_unknown(path: str):
 
 if WEB_DIR.exists():
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
+
+
