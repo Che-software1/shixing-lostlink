@@ -51,7 +51,8 @@ class FusionTest(unittest.TestCase):
             "color": "蓝色",
         }
         data.update(fields)
-        return self.client.post("/api/items", data=data, headers=self.auth(token))
+        files = {"image": ("found.png", b"found-test-photo", "image/png")} if data.get("kind") == "found" else None
+        return self.client.post("/api/items", data=data, files=files, headers=self.auth(token))
 
     def test_register_requires_student_id_phone_and_qq(self):
         base = {
