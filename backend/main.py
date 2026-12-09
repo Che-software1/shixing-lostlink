@@ -9,7 +9,7 @@ import secrets
 import shutil
 import sys
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
 from app.core import lexicon as LX
 from app.core.encoder import VISION_EMBED_VERSION, as_vec, vec_to_text
 from app.core.matcher import Item as EngineItem, Matcher, Query
-from backend.db import Claim, Item, Notification, SessionLocal, SessionToken, User, init_db
+from backend.db import Claim, Item, Notification, QqReveal, SessionLocal, SessionToken, User, init_db
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 UPLOAD_DIR = DATA_DIR / "uploads"
@@ -37,6 +37,8 @@ BUNDLED_RAW = ROOT / "data" / "raw"
 WEB_DIR = ROOT / "web"
 MATCH_THRESHOLD = 0.55
 HIDDEN_STATUS = "hidden"
+QQ_REVEAL_LIMIT = 3
+QQ_REVEAL_WINDOW = timedelta(hours=1)
 
 _vision_ready = False
 _vision_encoder = None
@@ -119,13 +121,24 @@ def issue_token(db: Session, user: User) -> str:
     return token
 
 
+def profile_complete(user: User) -> bool:
+    return bool((user.real_name or "").strip() and (user.student_id or "").strip() and (user.qq or "").strip())
+
+
 def user_public(user: User) -> dict:
     return {
         "id": user.id,
         "nickname": user.nickname,
         "has_contact": bool(user.contact),
         "is_admin": bool(getattr(user, "is_admin", False)),
+        "profile_complete": profile_complete(user),
     }
+
+
+def require_profile(user: User) -> None:
+    if profile_complete(user):
+        return
+    raise HTTPException(403, "请先补全姓名、学号和 QQ 号，再发布启事")
 
 
 def image_url(path: str | None) -> str:
@@ -177,24 +190,62 @@ def revealed_contact(db: Session, item: Item, viewer: User | None) -> tuple[bool
 
 
 
-def normalize_place(place: str) -> str:
+def resolve_place(kind: str, place: str, place_text: str, spot: str) -> tuple[str, str]:
+    """捡到必须有地点；丢失的地点选填。选「其他」时要写具体地点。"""
     place = (place or "").strip()
-    if not place:
-        raise HTTPException(400, "请填写地点")
-    if len(place) > 80:
-        raise HTTPException(400, "地点请写短一些，80 字以内")
-    return place
+    place_text = (place_text or "").strip()
+    spot = (spot or "").strip()
+    if place and place not in LX.CAMPUS_PLACES:
+        raise HTTPException(400, "请选择列表里的地点")
+    if place == "其他":
+        if not place_text:
+            raise HTTPException(400, "选择「其他」时请填写具体地点")
+        if len(place_text) > 40:
+            raise HTTPException(400, "地点请写短一些")
+        merged = " ".join(part for part in (place_text, spot) if part)
+        if len(merged) > 80:
+            raise HTTPException(400, "具体位置请写短一些，80 字以内")
+        return "其他", merged
+    if len(spot) > 80:
+        raise HTTPException(400, "具体位置请写短一些，80 字以内")
+    if kind == "found" and not place:
+        raise HTTPException(400, "捡到的东西请填写地点")
+    return place, spot
+
+
+def resolve_category(category: str, custom: str) -> tuple[str, str]:
+    category = (category or "").strip()
+    custom = (custom or "").strip()
+    if category not in LX.PUBLISHABLE_CATEGORIES:
+        raise HTTPException(400, "请选择物品类别")
+    if category == "other":
+        if len(custom) > 20:
+            raise HTTPException(400, "具体物品请写在 20 字以内")
+        return category, custom or "其他"
+    return category, LX.PUBLISHABLE_CATEGORIES[category][2]
+
+
+def resolve_when(when_label: str, time_text: str) -> tuple[str, str]:
+    label = (when_label or "").strip()
+    if label and label not in LX.WHEN_LABELS:
+        raise HTTPException(400, "时间请选择近 1 天、近 3 天、近 7 天或近 30 天")
+    explicit = (time_text or "").strip()
+    if explicit:
+        return explicit[:32], label
+    if label:
+        offset = {"近1天": 0, "近3天": 1, "近7天": 3, "近30天": 10}[label]
+        moment = datetime.now() - timedelta(days=offset)
+        return moment.strftime("%Y-%m-%d %H:%M"), label
+    return now_str(), ""
 
 
 def normalize_verify_question(kind: str, question: str) -> str:
     question = (question or "").strip()
-    if kind == "found":
-        if not question:
-            raise HTTPException(400, "请留下一个核验问题，匹配成功后由对方回答")
-        if len(question) > 120:
-            raise HTTPException(400, "问题请写短一些，120 字以内")
-        return question
-    return ""
+    if kind != "found" or not question:
+        return ""
+    if len(question) > 120:
+        raise HTTPException(400, "问题请写短一些，120 字以内")
+    return question
 
 
 def claim_public(claim: Claim | None, db: Session | None = None) -> dict | None:
@@ -239,6 +290,14 @@ def matched_lost_for_found(db: Session, user: User | None, found: Item) -> Item 
     return None
 
 
+def status_label(status: str) -> str:
+    if status == "claimed":
+        return "已认领"
+    if status == "matched":
+        return "待确认"
+    return "待认领"
+
+
 def public_item(db: Session, item: Item, viewer: User | None) -> dict:
     revealed, contact = revealed_contact(db, item, viewer)
     return {
@@ -246,14 +305,17 @@ def public_item(db: Session, item: Item, viewer: User | None) -> dict:
         "kind": item.kind,
         "category": item.category,
         "category_cn": item.category_cn,
+        "group_name": LX.category_group_name(item.category),
         "color": item.color,
         "title": item.title,
         "desc": item.desc,
         "place": item.place,
         "spot": item.spot,
         "time": item.time,
+        "when_label": getattr(item, "when_label", "") or "",
         "image": image_url(item.image),
         "status": item.status,
+        "status_label": status_label(item.status),
         "display_name": item.display_name or (item.owner.nickname if item.owner else ""),
         "mine": bool(viewer and viewer.id == item.owner_id),
         "contact_locked": not revealed,
@@ -340,9 +402,9 @@ def notify_best(db: Session, item: Item, viewer: User | None) -> list[dict]:
     other_label = f"{other.color or ''}{other.category_cn or '物品'}"
     pair = [
         (item.owner_id, item.id, other.id, f"你的{src_label}匹配到了{other_label}",
-         f"对方是「{other.title}」，匹配度 {pct}，{tone}。打开后可以回答核验问题。"),
+         f"对方是「{other.title}」，匹配度 {pct}，{tone}。这是辅助提醒：打开详情可查看对方 QQ，也可以继续回答核验问题。"),
         (other.owner_id, other.id, item.id, f"你的{other_label}匹配到了{src_label}",
-         f"新启事是「{item.title}」，匹配度 {pct}，{tone}。打开后可以回答核验问题。"),
+         f"新启事是「{item.title}」，匹配度 {pct}，{tone}。这是辅助提醒：打开详情可查看对方 QQ，也可以继续回答核验问题。"),
     ]
     for user_id, item_id, match_id, title, body in pair:
         note = Notification(
@@ -584,7 +646,7 @@ class RegisterBody(StudentLoginBody):
     qq: str
 
 
-PRIVATE_AUTH_PATHS = frozenset({"/api/auth/register", "/api/auth/student-login"})
+PRIVATE_AUTH_PATHS = frozenset({"/api/auth/register", "/api/auth/student-login", "/api/me/profile"})
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
@@ -650,10 +712,26 @@ def meta():
     places: dict[str, list[str]] = {}
     for building, spot, _xy in LX.PLACES:
         places.setdefault(building, []).append(spot)
+    groups = [
+        {
+            "key": group_key,
+            "name": group_name,
+            "items": [{"key": key, "name": name} for key, name in leaves],
+        }
+        for group_key, group_name, leaves in LX.CATEGORY_GROUPS
+    ]
+    categories = [
+        {"key": key, "name": name, "group": group_key, "group_name": group_name}
+        for group_key, group_name, leaves in LX.CATEGORY_GROUPS
+        for key, name in leaves
+    ]
     return {
-        "categories": [{"key": key, "name": value[0]} for key, value in LX.CATEGORIES.items()],
+        "categories": categories,
+        "groups": groups,
         "colors": list(LX.COLOR_RGB.keys()),
         "places": [{"building": building, "spots": spots} for building, spots in places.items()],
+        "campus_places": list(LX.CAMPUS_PLACES),
+        "when_labels": list(LX.WHEN_LABELS),
         "threshold": MATCH_THRESHOLD,
     }
 
@@ -695,9 +773,11 @@ def register(body: RegisterBody, db: Session = Depends(db_session)):
 
 @app.post("/api/auth/login")
 def login(body: LoginBody, db: Session = Depends(db_session)):
-    user = db.query(User).filter(User.nickname == body.nickname.strip(), User.student_id.is_(None)).one_or_none()
+    user = db.query(User).filter(User.nickname == body.nickname.strip()).one_or_none()
     if user is None or not check_password(body.password, user.password_hash):
         raise HTTPException(400, "昵称或密码不对")
+    if user.student_id and not bool(getattr(user, "is_admin", False)):
+        raise HTTPException(400, "这个账号请使用学号登录")
     return {"token": issue_token(db, user), "user": user_public(user)}
 
 
@@ -710,6 +790,13 @@ def student_login(body: StudentLoginBody, db: Session = Depends(db_session)):
     return {"token": issue_token(db, user), "user": user_public(user)}
 
 
+class ProfileBody(BaseModel):
+    real_name: str
+    student_id: str
+    qq: str
+    phone: str = ""
+
+
 @app.get("/api/me")
 def me(user: User = Depends(current_user)):
     data = user_public(user)
@@ -717,17 +804,133 @@ def me(user: User = Depends(current_user)):
     return data
 
 
+@app.post("/api/me/profile")
+def complete_profile(body: ProfileBody, user: User = Depends(current_user), db: Session = Depends(db_session)):
+    real_name = body.real_name.strip()
+    raw_student_id = body.student_id.strip()
+    student_id = normalize_student_id(raw_student_id)
+    qq = body.qq.strip()
+    if not 2 <= len(real_name) <= 50 or not real_name.isprintable():
+        raise HTTPException(400, "姓名请填写 2 到 50 个字符")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{2,22}[A-Za-z0-9]", raw_student_id):
+        raise HTTPException(400, "学号须为 4 到 24 位字母、数字或中间带连字符")
+    if not re.fullmatch(r"[1-9][0-9]{4,11}", qq):
+        raise HTTPException(400, "QQ 号须为 5 到 12 位数字，且不以 0 开头")
+    if user.student_id and user.student_id != student_id:
+        raise HTTPException(400, "学号已绑定，不能改成另一个学号")
+    phone = (body.phone or "").strip()
+    if phone:
+        phone = normalize_phone(phone)
+        if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone) or (
+            phone.startswith("+86") and not re.fullmatch(r"\+861[3-9][0-9]{9}", phone)
+        ):
+            raise HTTPException(400, "请填写 11 位大陆手机号，其他地区请带国际区号")
+    taken = db.query(User.id).filter(User.student_id == student_id, User.id != user.id).first()
+    if taken is not None:
+        raise HTTPException(409, "这个学号已注册，请使用学号登录")
+    user.real_name = real_name
+    user.student_id = student_id
+    user.qq = qq
+    if phone:
+        user.phone = phone
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "这个学号已注册，请使用学号登录")
+    db.refresh(user)
+    return {"user": user_public(user)}
+
+
+def _event_dt(item: Item) -> datetime:
+    raw = (item.time or "").strip()
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw, fmt)
+        except ValueError:
+            continue
+    return item.created_at or datetime.now()
+
+
+def _parse_day(value: str | None, label: str) -> datetime | None:
+    if not value or not value.strip():
+        return None
+    try:
+        return datetime.strptime(value.strip(), "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(400, f"{label}请使用 YYYY-MM-DD")
+
+
+def _category_selected(row: Item, category: str) -> bool:
+    if category in LX.PUBLISHABLE_CATEGORIES:
+        return row.category == category
+    leaves = [key for key, (group_key, _name, _leaf) in LX.PUBLISHABLE_CATEGORIES.items() if group_key == category]
+    if leaves:
+        return row.category in leaves
+    group_names = {group_name for _key, (_gk, group_name, _leaf) in LX.PUBLISHABLE_CATEGORIES.items()}
+    if category in group_names:
+        return LX.category_group_name(row.category) == category
+    return False
+
+
 @app.get("/api/items")
-def list_items(kind: str | None = None, q: str | None = None,
-               viewer: User | None = Depends(optional_user), db: Session = Depends(db_session)):
+def list_items(
+    kind: str | None = None,
+    q: str | None = None,
+    category: str | None = None,
+    place: str | None = None,
+    days: int | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    viewer: User | None = Depends(optional_user),
+    db: Session = Depends(db_session),
+):
     rows = db.query(Item).order_by(Item.created_at.desc()).all()
     rows = [row for row in rows if is_public_item(row)]
+    if category and category.strip() and category.strip() != "全部":
+        selected = category.strip()
+        rows = [row for row in rows if _category_selected(row, selected)]
+    if place and place.strip() and place.strip() != "全部":
+        selected_place = place.strip()
+        if selected_place not in LX.CAMPUS_PLACES:
+            raise HTTPException(400, "请选择列表里的地点")
+        rows = [row for row in rows if row.place == selected_place]
+    if days is not None:
+        if days not in (1, 3, 7, 30):
+            raise HTTPException(400, "时间范围只支持近 1、3、7、30 天")
+        cutoff = datetime.now() - timedelta(days=days)
+        rows = [row for row in rows if _event_dt(row) >= cutoff]
+    start = _parse_day(date_from, "开始日期")
+    end = _parse_day(date_to, "结束日期")
+    if start and end and end < start:
+        raise HTTPException(400, "结束日期不能早于开始日期")
+    if start or end:
+        rows = [
+            row for row in rows
+            if (start is None or _event_dt(row).date() >= start.date())
+            and (end is None or _event_dt(row).date() <= end.date())
+        ]
+    if q and q.strip():
+        needle = q.strip()
+        rows = [
+            row for row in rows
+            if needle in " ".join([
+                row.title or "", row.desc or "", row.place or "", row.spot or "",
+                row.color or "", row.category_cn or "", row.display_name or "",
+                LX.category_group_name(row.category),
+            ])
+        ]
+    counts = {
+        "found": sum(1 for row in rows if row.kind == "found"),
+        "lost": sum(1 for row in rows if row.kind == "lost"),
+    }
     if kind in ("lost", "found"):
         rows = [row for row in rows if row.kind == kind]
-    if q:
-        needle = q.strip()
-        rows = [row for row in rows if needle in " ".join([row.title, row.desc, row.place, row.color, row.category_cn, row.display_name])]
-    return {"items": [public_item(db, row, viewer) for row in rows], "total": len(rows)}
+    return {
+        "items": [public_item(db, row, viewer) for row in rows],
+        "total": len(rows),
+        "counts": counts,
+    }
 
 
 @app.get("/api/items/{item_id}")
@@ -785,7 +988,17 @@ def item_detail(item_id: str, viewer: User | None = Depends(optional_user), db: 
             payload = claim_public(row, db) or {}
             payload["question"] = (item.verify_question or "").strip() or "（未留下具体问题）"
             reviews.append(payload)
-    return {"item": body, "claim_gate": gate, "reviews": reviews}
+    owner = item.owner or (db.get(User, item.owner_id) if item.owner_id else None)
+    return {
+        "item": body,
+        "claim_gate": gate,
+        "reviews": reviews,
+        "contact_path": {
+            "available": bool(owner and (owner.qq or "").strip()),
+            "self": is_owner,
+            "limit": QQ_REVEAL_LIMIT,
+        },
+    }
 
 
 @app.get("/api/items/{item_id}/matches")
@@ -807,37 +1020,41 @@ def publish(
     desc: str = Form(""),
     detail: str = Form(""),
     place: str = Form(""),
+    place_text: str = Form(""),
     spot: str = Form(""),
     time: str = Form(""),
+    when_label: str = Form(""),
     contact: str = Form(""),
+    category_custom: str = Form(""),
     verify_question: str = Form(""),
     image: UploadFile | None = File(None),
     user: User = Depends(current_user),
     db: Session = Depends(db_session),
 ):
+    require_profile(user)
     if kind not in ("lost", "found"):
-        raise HTTPException(400, "请选择寻物或招领")
-    if category not in LX.CATEGORIES:
-        raise HTTPException(400, "请选择列表里的品类")
+        raise HTTPException(400, "请选择「我丢了东西」或「我捡到东西」")
+    if kind == "lost" and not (user.qq or "").strip():
+        raise HTTPException(400, "丢失启事需要账号里的 QQ 号，方便对方联系你")
+    category, category_cn = resolve_category(category, category_custom)
     if color and color not in LX.COLOR_RGB:
         raise HTTPException(400, "请选择列表里的颜色")
-    place = normalize_place(place)
-    # 地点改为手填；旧的楼宇/具体位置下拉不再使用
-    spot = ""
+    place, spot = resolve_place(kind, place, place_text, spot)
     question = normalize_verify_question(kind, verify_question)
+    event_time, when_label = resolve_when(when_label, time)
     item_id = new_id("it")
     image_field = ""
     if image is not None and image.filename:
         image_field = save_upload(image, item_id)
-    saved_contact = (contact or user.contact or "").strip()[:80]
+    saved_contact = (contact or "").strip()[:80]
     if saved_contact and not user.contact:
         user.contact = saved_contact
     item = Item(
         id=item_id, owner_id=user.id, kind=kind, category=category,
-        category_cn=LX.CATEGORIES[category][0], color=color,
-        title=(title or "").strip()[:40] or f"{'寻' if kind == 'lost' else '捡到'}{color}{LX.CATEGORIES[category][0]}",
+        category_cn=category_cn, color=color,
+        title=(title or "").strip()[:40] or category_cn[:40],
         desc=(desc or "").strip()[:500], detail=(detail or "").strip()[:200],
-        place=place, spot=spot, time=(time or "").strip() or now_str(),
+        place=place, spot=spot, time=event_time, when_label=when_label,
         image=image_field, contact=saved_contact, status="open",
         synthetic=False, display_name=user.nickname,
         img_vec=encode_image_field(image_field),
@@ -853,6 +1070,39 @@ def publish(
         "matches": matches,
         "notifications": [note_public(n) for n in my_notes],
         "threshold": MATCH_THRESHOLD,
+    }
+
+
+@app.post("/api/items/{item_id}/reveal-qq")
+def reveal_qq(item_id: str, user: User = Depends(current_user), db: Session = Depends(db_session)):
+    """详情里查看发布者 QQ。大厅接口不返回 QQ。同一用户每小时最多新查看 3 条。"""
+    item = db.get(Item, item_id)
+    if item is None or (not is_public_item(item) and item.owner_id != user.id):
+        raise HTTPException(404, "没有这条启事")
+    owner = db.get(User, item.owner_id)
+    qq = (owner.qq or "").strip() if owner else ""
+    if not qq:
+        raise HTTPException(400, "对方还没有留下 QQ 号")
+    if user.id == item.owner_id:
+        return {"qq": qq, "self": True, "remaining": None, "limit": QQ_REVEAL_LIMIT}
+    window_start = datetime.now() - QQ_REVEAL_WINDOW
+    recent = (
+        db.query(QqReveal)
+        .filter(QqReveal.viewer_id == user.id, QqReveal.created_at >= window_start)
+        .all()
+    )
+    seen = {row.item_id for row in recent}
+    if item.id not in seen and len(seen) >= QQ_REVEAL_LIMIT:
+        raise HTTPException(429, "每小时最多查看 3 条，请稍后再试")
+    if item.id not in seen:
+        db.add(QqReveal(id=new_id("qq"), viewer_id=user.id, item_id=item.id))
+        db.commit()
+        seen.add(item.id)
+    return {
+        "qq": qq,
+        "self": False,
+        "remaining": max(0, QQ_REVEAL_LIMIT - len(seen)),
+        "limit": QQ_REVEAL_LIMIT,
     }
 
 

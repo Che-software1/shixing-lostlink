@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
-  <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="拾星，把落下的东西送回去。">
-  <title>拾星</title>
+  <meta name="theme-color" content="#1e3a5f">
+  <meta name="description" content="拾星校园失物招领。发布后自动匹配，联系用查看 QQ 号。">
+  <title>拾星 · 校园失物招领</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=20261208-student-auth">
+  <link rel="stylesheet" href="/styles.css?v=20261208-xgdlost2">
 </head>
-<body>
+<body class="app-body">
   <header class="bar">
     <button type="button" class="icon-btn" id="back" hidden aria-label="返回">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
@@ -20,11 +20,16 @@
       </span>
       <div class="bar-title">
         <strong id="bar-name">拾星</strong>
-        <span id="bar-sub">把落下的东西送回去</span>
+        <span id="bar-sub">校园失物招领</span>
       </div>
     </div>
+    <div class="bar-actions">
+      <button type="button" class="bar-link" id="bar-auth">登录</button>
+      <button type="button" class="bar-link solid" id="bar-publish">我要登记</button>
+    </div>
   </header>
-  <p class="mode" id="mode">正在连接共享服务…</p>
+  <p class="fraud" role="note">平台不会以任何名义要求转账、付费或提供验证码。如遇索要经济报酬，请谨慎对待。</p>
+  <p class="mode" id="mode" hidden>正在连接共享服务…</p>
   <main id="view"></main>
   <nav class="tabs" aria-label="主导航">
     <button type="button" data-tab="hall">
@@ -44,6 +49,6 @@
     </button>
   </nav>
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js?v=20261208-student-auth"></script>
+  <script src="/app.js?v=20261208-xgdlost2"></script>
 </body>
 </html>

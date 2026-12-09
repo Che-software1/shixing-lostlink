@@ -9,25 +9,69 @@ from __future__ import annotations
 # ---------------------------------------------------------------- 品类
 # key: (中文名, 同义说法列表)
 CATEGORIES: dict[str, tuple[str, list[str]]] = {
-    "umbrella":   ("雨伞",     ["伞", "折叠伞", "长柄伞"]),
-    "bottle":     ("保温杯",   ["水杯", "杯子", "水壶", "杯"]),
-    "card":       ("校园卡",   ["学生卡", "一卡通", "饭卡"]),
+    "umbrella":   ("伞",       ["雨伞", "折叠伞", "长柄伞"]),
+    "bottle":     ("水杯",     ["保温杯", "杯子", "水壶", "杯"]),
+    "card":       ("一卡通",   ["校园卡", "学生卡", "饭卡"]),
+    "student_card": ("学生证", ["学生证件"]),
     "keys":       ("钥匙",     ["钥匙串", "一串钥匙", "门钥匙"]),
-    "earbuds":    ("无线耳机", ["蓝牙耳机", "耳机", "耳机盒"]),
+    "earbuds":    ("耳机",     ["无线耳机", "蓝牙耳机", "耳机盒"]),
     "glasses":    ("眼镜",     ["近视镜", "眼镜框", "墨镜"]),
     "powerbank":  ("充电宝",   ["移动电源", "充电电池"]),
     "charger":    ("充电器",   ["充电头", "数据线", "充电线"]),
-    "backpack":   ("书包",     ["双肩包", "背包", "包"]),
+    "backpack":   ("包",       ["书包", "双肩包", "背包"]),
     "phone":      ("手机",     ["智能手机", "电话"]),
-    "watch":      ("手表",     ["腕表", "手环"]),
-    "scarf":      ("围巾",     ["围脖", "围巾"]),
+    "tablet":     ("平板",     ["平板电脑", "iPad"]),
+    "stylus":     ("电容笔",   ["触控笔", "手写笔"]),
+    "watch":      ("手环手表", ["手表", "腕表", "手环"]),
+    "scarf":      ("围巾",     ["围脖"]),
     "cap":        ("帽子",     ["棒球帽", "鸭舌帽", "帽"]),
+    "clothes":    ("衣服",     ["外套", "上衣", "衣物"]),
+    "gloves":     ("手套",     ["手套"]),
+    "jewelry":    ("首饰",     ["项链", "戒指", "耳环"]),
     "pencilcase": ("笔袋",     ["文具盒", "笔盒"]),
+    "pen":        ("笔",       ["钢笔", "圆珠笔", "中性笔"]),
     "usb":        ("U盘",      ["优盘", "存储盘"]),
-    "idcard":     ("身份证",   ["证件", "身份证件"]),
+    "idcard":     ("身份证",   ["身份证件"]),
     "book":       ("课本",     ["教材", "书", "教科书"]),
+    "notebook":   ("本子",     ["笔记本", "练习本"]),
+    "homework":   ("作业",     ["试卷", "作业纸"]),
+    "archive":    ("档案",     ["文件", "材料"]),
+    "parcel":     ("快递",     ["包裹", "快递件"]),
     "laptop":     ("笔记本电脑", ["电脑", "笔记本"]),
+    "other":      ("其他",     ["其它", "其他物品"]),
 }
+
+# 发布与大厅筛选用的大类。叶子文案与 xgdlost 对齐；旧品类键仍留在 CATEGORIES 里，方便历史启事匹配。
+CATEGORY_GROUPS: list[tuple[str, str, list[tuple[str, str]]]] = [
+    ("certs", "证件", [("card", "一卡通"), ("student_card", "学生证"), ("idcard", "身份证")]),
+    ("electronics", "电子产品", [
+        ("earbuds", "耳机"), ("charger", "充电器"), ("powerbank", "充电宝"), ("phone", "手机"),
+        ("tablet", "平板"), ("stylus", "电容笔"), ("usb", "U盘"), ("watch", "手环手表"),
+    ]),
+    ("daily", "生活用品", [
+        ("umbrella", "伞"), ("bottle", "水杯"), ("keys", "钥匙"), ("parcel", "快递"), ("backpack", "包"),
+    ]),
+    ("wear", "装扮", [
+        ("clothes", "衣服"), ("scarf", "围巾"), ("cap", "帽子"), ("gloves", "手套"), ("jewelry", "首饰"),
+    ]),
+    ("stationery", "文件文具", [
+        ("homework", "作业"), ("notebook", "本子"), ("book", "课本"), ("archive", "档案"),
+        ("pen", "笔"), ("pencilcase", "笔袋"),
+    ]),
+    ("misc", "其他", [("other", "其他")]),
+]
+
+# key -> (group_key, group_name, leaf_name)
+PUBLISHABLE_CATEGORIES: dict[str, tuple[str, str, str]] = {
+    key: (group_key, group_name, name)
+    for group_key, group_name, leaves in CATEGORY_GROUPS
+    for key, name in leaves
+}
+
+CAMPUS_PLACES: list[str] = [
+    "教学西楼", "教学东楼", "海天苑食堂", "云天苑食堂", "星南食堂", "星北食堂", "其他",
+]
+WHEN_LABELS: list[str] = ["近1天", "近3天", "近7天", "近30天"]
 
 # ---------------------------------------------------------------- 颜色
 COLOR_RGB: dict[str, tuple[int, int, int]] = {
@@ -56,6 +100,10 @@ PLACES: list[tuple[str, str, tuple[float, float]]] = [
     ("教学西楼",     "A座203",          (150, 150)),
     ("教学西楼",     "B座大厅",         (160, 140)),
     ("教学东楼",     "C座自习室",       (330, 150)),
+    ("海天苑食堂",   "食堂",            (520, 280)),
+    ("云天苑食堂",   "食堂",            (60, 460)),
+    ("星南食堂",     "食堂",            (400, 500)),
+    ("星北食堂",     "食堂",            (300, 80)),
     ("翱翔学生中心", "一楼大厅",        (250, 380)),
     ("云天苑餐厅",   "二楼",            (60, 480)),
     ("星天苑餐厅",   "一楼",            (390, 470)),
@@ -168,3 +216,8 @@ def place_distance(p1: tuple[str, str, tuple[float, float]],
 
 
 PLACE_INDEX = {(b, z): i for i, (b, z, _) in enumerate(PLACES)}
+
+
+def category_group_name(key: str) -> str:
+    info = PUBLISHABLE_CATEGORIES.get(key or "")
+    return info[1] if info else ""
