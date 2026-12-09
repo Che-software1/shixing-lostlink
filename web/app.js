@@ -5,6 +5,9 @@ let meta = null;
 let me = null;
 let health = null;
 const expandedStacks = new Set();
+let lastUnreadCount = null;
+let notificationPollTimer = null;
+let notificationPollBusy = false;
 
 function token() { return localStorage.getItem(TOKEN_KEY) || ""; }
 function setToken(value) { if (value) localStorage.setItem(TOKEN_KEY, value); else localStorage.removeItem(TOKEN_KEY); }
@@ -110,14 +113,49 @@ function setChrome(title, sub, showBack) {
   document.querySelectorAll(".tabs button").forEach(btn => btn.classList.toggle("active", btn.dataset.tab === tab));
   syncAccountButtons();
 }
-async function refreshBadge() {
+async function refreshBadge({ announce = false } = {}) {
   const badge = document.getElementById("badge");
-  if (!token()) { badge.hidden = true; return; }
+  if (!token()) {
+    badge.hidden = true;
+    badge.textContent = "0";
+    lastUnreadCount = null;
+    return null;
+  }
   try {
     const data = await api("/api/notifications");
-    badge.hidden = !data.unread;
-    badge.textContent = String(data.unread);
-  } catch (e) { badge.hidden = true; }
+    const unread = Number(data.unread) || 0;
+    badge.hidden = unread === 0;
+    badge.textContent = String(unread);
+    if (announce && lastUnreadCount !== null && unread > lastUnreadCount) {
+      const added = unread - lastUnreadCount;
+      toast(added === 1 ? "收到新的匹配提醒" : `收到 ${added} 条新消息`);
+    }
+    lastUnreadCount = unread;
+    return data;
+  } catch (e) {
+    badge.hidden = true;
+    return null;
+  }
+}
+
+function startNotificationPolling() {
+  if (notificationPollTimer) return;
+  const poll = async () => {
+    if (notificationPollBusy || !token() || document.visibilityState !== "visible") return;
+    notificationPollBusy = true;
+    try {
+      const data = await refreshBadge({ announce: true });
+      if (data && parseRoute().name === "inbox") await viewInbox(data);
+    } catch (e) {
+      // A temporary polling failure should not interrupt the rest of the app.
+    } finally {
+      notificationPollBusy = false;
+    }
+  };
+  notificationPollTimer = window.setInterval(poll, 20000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") poll();
+  });
 }
 function needLogin() {
   document.getElementById("view").innerHTML = `
@@ -765,10 +803,10 @@ async function viewItem(itemId) {
   };
 }
 
-async function viewInbox() {
+async function viewInbox(data = null) {
   setChrome("消息", "自动匹配会推到这里", false);
   if (!token()) { needLogin(); return; }
-  const data = await api("/api/notifications");
+  data = data || await api("/api/notifications");
   const notes = data.notifications || [];
   const head = `<div class="section-label"><strong>我的消息</strong><span>匹配辅助 · 核验</span></div>
     <p class="assist-note">接近的启事会推到这里，方便你接着核对。QQ 不写在消息里，请打开详情查看。</p>`;
@@ -821,6 +859,7 @@ async function boot() {
     try { me = await api("/api/me"); } catch (e) { me = null; }
   }
   syncAccountButtons();
+  startNotificationPolling();
   document.getElementById("bar-publish").onclick = () => go(token() ? "publish" : "login");
   document.getElementById("bar-auth").onclick = () => {
     if (!me) { go("login"); return; }
@@ -837,3 +876,5 @@ async function boot() {
   else render();
 }
 boot();
+
+
