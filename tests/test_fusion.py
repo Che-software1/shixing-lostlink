@@ -23,10 +23,10 @@ class FusionTest(unittest.TestCase):
         self.addCleanup(self.client.close)
 
     def register(self, student_id="demo-100", qq="10001", name="测试学生"):
+        phone = "+1202555" + str(int(student_id[-1], 36) + 1000)
         payload = {
-            "real_name": name,
             "student_id": student_id,
-            "phone": "+12025550101",
+            "phone": phone,
             "qq": qq,
             "password": "Example123",
         }
@@ -35,6 +35,7 @@ class FusionTest(unittest.TestCase):
         body = response.json()
         self.assertTrue(body["user"]["profile_complete"])
         self.assertNotIn("qq", body["user"])
+        body["phone"] = phone
         return body
 
     def auth(self, token):
@@ -52,22 +53,20 @@ class FusionTest(unittest.TestCase):
         data.update(fields)
         return self.client.post("/api/items", data=data, headers=self.auth(token))
 
-    def test_register_requires_name_student_id_and_qq(self):
+    def test_register_requires_student_id_phone_and_qq(self):
         base = {
-            "real_name": "测试学生",
             "student_id": "demo-101",
-            "phone": "+12025550101",
+            "phone": "+12025551001",
             "qq": "10086001",
             "password": "Example123",
         }
-        for missing in ("real_name", "student_id", "qq"):
+        for missing in ("phone", "student_id", "qq"):
             payload = dict(base)
             payload.pop(missing)
             response = self.client.post("/api/auth/register", json=payload)
             self.assertEqual(response.status_code, 422, missing)
-            self.assertNotIn("测试学生", response.text)
             self.assertNotIn("10086001", response.text)
-        for field, value in {"real_name": " ", "student_id": "a!", "qq": "0123", "password": "onlyletters"}.items():
+        for field, value in {"student_id": "a!", "qq": "0123", "password": "onlyletters"}.items():
             response = self.client.post("/api/auth/register", json={**base, field: value})
             self.assertEqual(response.status_code, 400, field)
         created = self.register("demo-101", "10086001")
@@ -75,6 +74,15 @@ class FusionTest(unittest.TestCase):
         self.assertEqual(me.status_code, 200)
         self.assertNotIn("qq", me.json())
         self.assertTrue(me.json()["profile_complete"])
+        phone_login = self.client.post("/api/auth/login", json={
+            "phone": created["phone"], "password": "Example123",
+        })
+        self.assertEqual(phone_login.status_code, 200, phone_login.text)
+        self.assertEqual(phone_login.json()["user"]["id"], created["user"]["id"])
+        self.assertEqual(
+            self.client.post("/api/auth/login", json={"phone": created["phone"]}).status_code,
+            422,
+        )
 
     def test_old_user_completes_profile_and_publish_rules_differ(self):
         with self.sessions.begin() as session:
@@ -87,21 +95,21 @@ class FusionTest(unittest.TestCase):
         self.assertEqual(blocked.status_code, 403, blocked.text)
 
         incomplete = self.client.post("/api/me/profile", headers=self.auth(token), json={
-            "real_name": "旧同学", "student_id": "old-01", "qq": "",
+            "student_id": "old-01", "phone": "+12025550102", "qq": "",
         })
         self.assertEqual(incomplete.status_code, 400)
 
         saved = self.client.post("/api/me/profile", headers=self.auth(token), json={
-            "real_name": "旧同学", "student_id": "old-01", "qq": "556677",
+            "student_id": "old-01", "phone": "+12025550102", "qq": "556677",
         })
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertTrue(saved.json()["user"]["profile_complete"])
         self.assertNotIn("556677", saved.text)
         nickname_login = self.client.post("/api/auth/login", json={"nickname": "旧同学", "password": "legacy"})
-        self.assertEqual(nickname_login.status_code, 400)
-        student_login = self.client.post("/api/auth/student-login", json={"student_id": "old-01", "password": "legacy"})
-        self.assertEqual(student_login.status_code, 200, student_login.text)
-        token = student_login.json()["token"]
+        self.assertEqual(nickname_login.status_code, 200)
+        phone_login = self.client.post("/api/auth/login", json={"phone": "+12025550102", "password": "legacy"})
+        self.assertEqual(phone_login.status_code, 200, phone_login.text)
+        token = phone_login.json()["token"]
 
         lost = self.publish(token, kind="lost", place="", category="umbrella", desc="黑色折叠伞，伞柄有划痕", color="黑色")
         self.assertEqual(lost.status_code, 200, lost.text)

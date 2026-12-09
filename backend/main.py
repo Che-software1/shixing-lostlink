@@ -122,7 +122,7 @@ def issue_token(db: Session, user: User) -> str:
 
 
 def profile_complete(user: User) -> bool:
-    return bool((user.real_name or "").strip() and (user.student_id or "").strip() and (user.qq or "").strip())
+    return bool((user.student_id or "").strip() and (user.phone or "").strip() and (user.qq or "").strip())
 
 
 def user_public(user: User) -> dict:
@@ -138,7 +138,7 @@ def user_public(user: User) -> dict:
 def require_profile(user: User) -> None:
     if profile_complete(user):
         return
-    raise HTTPException(403, "请先补全姓名、学号和 QQ 号，再发布启事")
+    raise HTTPException(403, "请先补全学号、手机号和 QQ 号，再发布启事")
 
 
 def image_url(path: str | None) -> str:
@@ -631,7 +631,8 @@ def startup() -> None:
 
 
 class LoginBody(BaseModel):
-    nickname: str
+    phone: str | None = None
+    nickname: str | None = None
     password: str
 
 
@@ -640,13 +641,14 @@ class StudentLoginBody(BaseModel):
     password: str
 
 
-class RegisterBody(StudentLoginBody):
-    real_name: str
+class RegisterBody(BaseModel):
+    student_id: str
     phone: str
     qq: str
+    password: str
 
 
-PRIVATE_AUTH_PATHS = frozenset({"/api/auth/register", "/api/auth/student-login", "/api/me/profile"})
+PRIVATE_AUTH_PATHS = frozenset({"/api/auth/register", "/api/auth/login", "/api/auth/student-login", "/api/me/profile"})
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
@@ -659,7 +661,7 @@ async def secure_student_auth(request: Request, call_next):
             and request.url.hostname in LOOPBACK_HOSTS
         )
         if request.url.scheme != "https" and not is_local:
-            return JSONResponse({"detail": "请通过 HTTPS 注册或使用学号登录"}, status_code=403)
+            return JSONResponse({"detail": "请通过 HTTPS 注册或登录"}, status_code=403)
     return await call_next(request)
 
 
@@ -738,26 +740,25 @@ def meta():
 
 @app.post("/api/auth/register")
 def register(body: RegisterBody, db: Session = Depends(db_session)):
-    real_name = body.real_name.strip()
     raw_student_id = body.student_id.strip()
     student_id = normalize_student_id(raw_student_id)
     phone = normalize_phone(body.phone)
     qq = body.qq.strip()
-    if not 2 <= len(real_name) <= 50 or not real_name.isprintable():
-        raise HTTPException(400, "姓名请填写 2 到 50 个字符")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{2,22}[A-Za-z0-9]", raw_student_id):
         raise HTTPException(400, "学号须为 4 到 24 位字母、数字或中间带连字符")
     if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone) or (
         phone.startswith("+86") and not re.fullmatch(r"\+861[3-9][0-9]{9}", phone)
     ):
         raise HTTPException(400, "请填写 11 位大陆手机号，其他地区请带国际区号")
+    if db.query(User.id).filter(User.phone == phone).first() is not None:
+        raise HTTPException(409, "这个手机号已注册，请直接登录")
     if not re.fullmatch(r"[1-9][0-9]{4,11}", qq):
         raise HTTPException(400, "QQ 号须为 5 到 12 位数字，且不以 0 开头")
     if len(body.password) > 128 or not new_password_ok(body.password):
         raise HTTPException(400, "密码须为 8 到 128 位，并且同时包含字母和数字")
     user = User(
         id=new_id("u"), nickname=f"拾星同学·{secrets.token_hex(6)}",
-        real_name=real_name, student_id=student_id, phone=phone, qq=qq,
+        real_name="", student_id=student_id, phone=phone, qq=qq,
         password_hash=hash_password(body.password), contact="", synthetic=False, is_admin=False,
     )
     db.add(user)
@@ -773,11 +774,26 @@ def register(body: RegisterBody, db: Session = Depends(db_session)):
 
 @app.post("/api/auth/login")
 def login(body: LoginBody, db: Session = Depends(db_session)):
-    user = db.query(User).filter(User.nickname == body.nickname.strip()).one_or_none()
-    if user is None or not check_password(body.password, user.password_hash):
-        raise HTTPException(400, "昵称或密码不对")
-    if user.student_id and not bool(getattr(user, "is_admin", False)):
-        raise HTTPException(400, "这个账号请使用学号登录")
+    if body.phone:
+        phone = normalize_phone(body.phone)
+        if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
+            raise HTTPException(400, "请填写有效手机号")
+        users = db.query(User).filter(User.phone == phone).all()
+        if len(users) > 1:
+            raise HTTPException(409, "这个手机号关联多个旧账号，请联系管理员")
+        user = users[0] if users else None
+        error = "手机号或密码不对"
+    elif body.nickname:
+        user = db.query(User).filter(User.nickname == body.nickname.strip()).one_or_none()
+        error = "昵称或密码不对"
+    else:
+        raise HTTPException(400, "请输入手机号和密码")
+    if user is None or len(body.password) > 128 or not check_password(body.password, user.password_hash):
+        raise HTTPException(400, error)
+    if body.phone and user.student_id and not profile_complete(user):
+        raise HTTPException(403, "请先补全手机号和 QQ 号")
+    if body.phone and not user.student_id:
+        raise HTTPException(403, "请使用原昵称登录并补全账号资料")
     return {"token": issue_token(db, user), "user": user_public(user)}
 
 
@@ -791,10 +807,9 @@ def student_login(body: StudentLoginBody, db: Session = Depends(db_session)):
 
 
 class ProfileBody(BaseModel):
-    real_name: str
     student_id: str
+    phone: str
     qq: str
-    phone: str = ""
 
 
 @app.get("/api/me")
@@ -806,33 +821,26 @@ def me(user: User = Depends(current_user)):
 
 @app.post("/api/me/profile")
 def complete_profile(body: ProfileBody, user: User = Depends(current_user), db: Session = Depends(db_session)):
-    real_name = body.real_name.strip()
     raw_student_id = body.student_id.strip()
     student_id = normalize_student_id(raw_student_id)
     qq = body.qq.strip()
-    if not 2 <= len(real_name) <= 50 or not real_name.isprintable():
-        raise HTTPException(400, "姓名请填写 2 到 50 个字符")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{2,22}[A-Za-z0-9]", raw_student_id):
         raise HTTPException(400, "学号须为 4 到 24 位字母、数字或中间带连字符")
     if not re.fullmatch(r"[1-9][0-9]{4,11}", qq):
         raise HTTPException(400, "QQ 号须为 5 到 12 位数字，且不以 0 开头")
     if user.student_id and user.student_id != student_id:
         raise HTTPException(400, "学号已绑定，不能改成另一个学号")
-    phone = (body.phone or "").strip()
-    if phone:
-        phone = normalize_phone(phone)
-        if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone) or (
-            phone.startswith("+86") and not re.fullmatch(r"\+861[3-9][0-9]{9}", phone)
-        ):
-            raise HTTPException(400, "请填写 11 位大陆手机号，其他地区请带国际区号")
+    phone = normalize_phone(body.phone)
+    if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone) or (
+        phone.startswith("+86") and not re.fullmatch(r"\+861[3-9][0-9]{9}", phone)
+    ):
+        raise HTTPException(400, "请填写 11 位大陆手机号，其他地区请带国际区号")
     taken = db.query(User.id).filter(User.student_id == student_id, User.id != user.id).first()
     if taken is not None:
         raise HTTPException(409, "这个学号已注册，请使用学号登录")
-    user.real_name = real_name
     user.student_id = student_id
+    user.phone = phone
     user.qq = qq
-    if phone:
-        user.phone = phone
     try:
         db.commit()
     except IntegrityError:

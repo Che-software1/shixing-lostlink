@@ -135,12 +135,10 @@ function authForm(mode) {
   const secure = location.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const title = registering ? "创建拾星账号" : "登录拾星";
   const description = registering
-    ? "注册需要姓名、学号和 QQ 号。之后用学号登录。"
-    : "新账号用学号登录。姓名和 QQ 在注册时填写，QQ 只在详情里查看。";
+    ? "注册需要学号、手机号和 QQ 号。之后用手机号登录。"
+    : "使用手机号和密码登录。QQ 只在详情里查看。";
   setChrome(registering ? "注册" : "登录", "校园失物招领", false);
   const identity = registering ? `
-    <label for="auth-name">姓名</label>
-    <input id="auth-name" name="real_name" autocomplete="name" required minlength="2" maxlength="50" placeholder="请输入姓名">
     <label for="auth-student">学号</label>
     <input id="auth-student" name="student_id" autocomplete="username" autocapitalize="characters" spellcheck="false" required minlength="4" maxlength="24" placeholder="请输入学号">
     <label for="auth-phone">手机号</label>
@@ -148,22 +146,17 @@ function authForm(mode) {
     <p id="auth-phone-hint" class="field-hint">非中国大陆手机号请加国际区号（如 +65）。手机号不会出现在大厅。</p>
     <label for="auth-qq">QQ 号</label>
     <input id="auth-qq" name="qq" inputmode="numeric" pattern="[1-9][0-9]{4,11}" required minlength="5" maxlength="12" placeholder="请输入 QQ 号">` : `
-    <label for="auth-method">登录方式</label>
-    <select id="auth-method" name="method">
-      <option value="student">学号登录</option>
-      <option value="nickname">昵称登录（旧账号）</option>
-    </select>
-    <label id="auth-identifier-label" for="auth-identifier">学号</label>
-    <input id="auth-identifier" name="identifier" required maxlength="24" autocomplete="username" spellcheck="false" placeholder="请输入学号">`;
+    <label for="auth-phone">手机号</label>
+    <input id="auth-phone" name="phone" type="tel" autocomplete="tel" required maxlength="24" placeholder="请输入手机号">`;
   document.getElementById("view").innerHTML = `
     <section class="hero"><h1>${title}</h1><p>${description}</p></section>
     <form id="auth" class="sheet form-sheet account-form">
-      <p class="hint account-transport" id="auth-transport" role="status" hidden>当前连接不是 HTTPS。请通过安全地址注册或使用学号登录。</p>
+      <p class="hint account-transport" id="auth-transport" role="status" hidden>当前连接不是 HTTPS。请通过安全地址注册或登录。</p>
       <fieldset id="auth-fields" class="account-fields">
         ${identity}
         <label for="auth-password">密码</label>
         <input id="auth-password" name="password" required minlength="${registering ? 8 : 1}" ${registering ? 'maxlength="128" aria-describedby="auth-password-hint"' : ""} type="password" autocomplete="${registering ? "new-password" : "current-password"}" placeholder="${registering ? "设置密码" : "请输入密码"}">
-        ${registering ? '<p id="auth-password-hint" class="field-hint">8 到 128 位，至少包含一个字母和一个数字。</p><p class="field-hint account-privacy">姓名、学号和 QQ 不会出现在大厅卡片上。对方只能在详情里点「查看 QQ 号」，每小时最多 3 条。</p>' : ""}
+        ${registering ? '<p id="auth-password-hint" class="field-hint">8 到 128 位，至少包含一个字母和一个数字。</p><p class="field-hint account-privacy">学号和 QQ 不会出现在大厅卡片上。对方只能在详情里点「查看 QQ 号」，每小时最多 3 条。</p>' : ""}
         <p class="hint account-error" id="auth-error" role="alert" hidden></p>
         <button class="btn gold" id="auth-submit" type="submit">${registering ? "注册并登录" : "登录"}</button>
       </fieldset>
@@ -177,7 +170,6 @@ function authForm(mode) {
     document.getElementById("app-server").innerHTML = '<a href="shixing://change-server">更换服务器地址</a>';
   }
   const form = document.getElementById("auth");
-  const method = document.getElementById("auth-method");
   const notice = document.getElementById("auth-transport");
   const submit = document.getElementById("auth-submit");
   const passwordInput = document.getElementById("auth-password");
@@ -188,26 +180,10 @@ function authForm(mode) {
     error.hidden = !message;
   }
   function updateAccess() {
-    const student = registering || method.value === "student";
-    const blocked = student && !secure;
+    const blocked = !secure;
     notice.hidden = !blocked;
     submit.disabled = blocked || submitting;
-    if (registering) {
-      document.getElementById("auth-fields").disabled = blocked;
-    } else {
-      const identifier = document.getElementById("auth-identifier");
-      const label = student ? "学号" : "昵称";
-      document.getElementById("auth-identifier-label").textContent = label;
-      identifier.placeholder = "请输入" + label;
-      identifier.maxLength = student ? 24 : 40;
-      identifier.autocapitalize = student ? "characters" : "none";
-      identifier.disabled = blocked;
-      passwordInput.disabled = blocked;
-    }
-  }
-  if (method) {
-    if (!secure) method.value = "nickname";
-    method.onchange = () => { showError(""); updateAccess(); };
+    document.getElementById("auth-fields").disabled = blocked;
   }
   updateAccess();
   form.onsubmit = async (ev) => {
@@ -219,11 +195,9 @@ function authForm(mode) {
     const password = read("password");
     let endpoint, body;
     if (registering) {
-      const real_name = read("real_name").trim();
       const student_id = read("student_id").trim();
       const phone = read("phone").trim();
       const qq = read("qq").trim();
-      if (Array.from(real_name).length < 2) { showError("请填写姓名"); return; }
       if (!/^[A-Za-z0-9][A-Za-z0-9-]{2,22}[A-Za-z0-9]$/.test(student_id)) {
         showError("学号须为 4 到 24 位字母、数字或中间带连字符"); return;
       }
@@ -232,13 +206,10 @@ function authForm(mode) {
         showError("密码须为 8 到 128 位，并且同时包含字母和数字"); return;
       }
       endpoint = "/api/auth/register";
-      body = { real_name, student_id, phone, qq, password };
-    } else if (method.value === "student") {
-      endpoint = "/api/auth/student-login";
-      body = { student_id: read("identifier").trim(), password };
+      body = { student_id, phone, qq, password };
     } else {
       endpoint = "/api/auth/login";
-      body = { nickname: read("identifier").trim(), password };
+      body = { phone: read("phone").trim(), password };
     }
     submitting = true;
     updateAccess();
@@ -258,14 +229,14 @@ function authForm(mode) {
 }
 
 function profileForm() {
-  setChrome("补全资料", "发布前需要姓名、学号和 QQ", false);
+  setChrome("补全资料", "发布前需要学号、手机号和 QQ", false);
   document.getElementById("view").innerHTML = `
-    <section class="hero"><h1>补全资料后再发布</h1><p>旧账号发布前需要填写姓名、学号和 QQ 号。补全后请改用学号登录。QQ 不会出现在大厅卡片上。</p></section>
+    <section class="hero"><h1>补全资料后再发布</h1><p>旧账号发布前需要填写学号、手机号和 QQ 号。之后可用手机号登录。QQ 不会出现在大厅卡片上。</p></section>
     <form id="profile" class="sheet form-sheet">
-      <label for="pf-name">姓名</label>
-      <input id="pf-name" name="real_name" required minlength="2" maxlength="50" autocomplete="name" placeholder="请输入姓名">
       <label for="pf-student">学号</label>
       <input id="pf-student" name="student_id" required minlength="4" maxlength="24" autocapitalize="characters" spellcheck="false" placeholder="请输入学号">
+      <label for="pf-phone">手机号</label>
+      <input id="pf-phone" name="phone" type="tel" required maxlength="24" autocomplete="tel" placeholder="请输入手机号">
       <label for="pf-qq">QQ 号</label>
       <input id="pf-qq" name="qq" inputmode="numeric" required minlength="5" maxlength="12" placeholder="请输入 QQ 号">
       <p class="field-hint">丢失启事用这个 QQ 作为联系方式。对方要点「查看 QQ 号」才能看到，每小时最多 3 条。</p>
@@ -279,11 +250,10 @@ function profileForm() {
     error.hidden = true;
     const fd = new FormData(form);
     const body = {
-      real_name: String(fd.get("real_name") || "").trim(),
       student_id: String(fd.get("student_id") || "").trim(),
+      phone: String(fd.get("phone") || "").trim(),
       qq: String(fd.get("qq") || "").trim(),
     };
-    if (Array.from(body.real_name).length < 2) { error.textContent = "请填写姓名"; error.hidden = false; return; }
     if (!/^[A-Za-z0-9][A-Za-z0-9-]{2,22}[A-Za-z0-9]$/.test(body.student_id)) {
       error.textContent = "学号须为 4 到 24 位字母、数字或中间带连字符"; error.hidden = false; return;
     }
@@ -293,7 +263,7 @@ function profileForm() {
     try {
       const data = await api("/api/me/profile", { method: "POST", body });
       me = data.user;
-      toast("资料已保存，之后可用学号登录");
+      toast("资料已保存，之后可用手机号登录");
       viewPublish();
     } catch (err) {
       error.textContent = err.message;
