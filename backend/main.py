@@ -28,6 +28,7 @@ if str(ROOT) not in sys.path:
 from app.core import lexicon as LX
 from app.core.encoder import VISION_EMBED_VERSION, as_vec, vec_to_text
 from app.core.matcher import Item as EngineItem, Matcher, Query
+from app.core.text_encoder import MODEL_ID as TEXT_MODEL_ID, TEXT_EMBED_VERSION, BgeTextEncoder
 from backend.db import Claim, Item, Notification, QqReveal, SessionLocal, SessionToken, User, init_db
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
@@ -44,6 +45,10 @@ _vision_ready = False
 _vision_encoder = None
 _vision_note = "图像模型尚未加载，当前使用文字和结构化匹配"
 _vision_lock = threading.Lock()
+_text_ready = False
+_text_encoder = None
+_text_note = "本地中文语义模型尚未加载"
+_text_lock = threading.Lock()
 
 app = FastAPI(title="拾星 LostLink", version="2.0.0", docs_url=None, redoc_url=None)
 
@@ -341,6 +346,7 @@ def to_engine(item: Item) -> EngineItem:
         image=item.image or "",
         status=item.status or "open",
         img_vec=as_vec(getattr(item, "img_vec", None)),
+        txt_vec=as_vec(getattr(item, "txt_vec", None)),
     )
 
 
@@ -363,6 +369,9 @@ def search_for(db: Session, item: Item, viewer: User | None, top_k: int = 8) -> 
         return []
     matcher = Matcher([to_engine(row) for row in pool])
     text = " ".join(x for x in (item.title, item.desc, item.detail) if x)
+    query_vector = encode_text(item.title, item.desc, item.detail, query=True)
+    if query_vector is None:
+        query_vector = as_vec(getattr(item, "txt_vec", None))
     query = Query(
         text=text,
         category=item.category or None,
@@ -371,6 +380,7 @@ def search_for(db: Session, item: Item, viewer: User | None, top_k: int = 8) -> 
         spot=item.spot or "",
         lost_time=item.time or None,
         image=item.image or None,
+        txt_vec=query_vector,
         img_vec=as_vec(getattr(item, "img_vec", None)),
     )
     found = {row.id: row for row in pool}
@@ -528,6 +538,24 @@ def encode_image_field(image_field: str | None) -> str:
         return ""
 
 
+def encode_text(title: str | None, desc: str | None, detail: str | None,
+                query: bool = False):
+    if not _text_ready or _text_encoder is None:
+        return None
+    text = " ".join(x.strip() for x in (title or "", desc or "", detail or "") if x and x.strip())
+    if not text:
+        return None
+    try:
+        return _text_encoder.encode_texts([text], query=query)[0]
+    except Exception:
+        return None
+
+
+def encode_text_field(title: str | None, desc: str | None, detail: str | None) -> str:
+    vec = encode_text(title, desc, detail)
+    return vec_to_text(vec) if vec is not None else ""
+
+
 def maybe_load_vision() -> None:
     global _vision_ready, _vision_encoder, _vision_note
     with _vision_lock:
@@ -547,6 +575,19 @@ def maybe_load_vision() -> None:
                 "全员共用这一套服务。图像模型未能加载，"
                 f"已降级为品类、颜色、地点、时间和文字匹配（{exc.__class__.__name__}）。"
             )
+
+
+def maybe_load_text() -> None:
+    global _text_ready, _text_encoder, _text_note
+    with _text_lock:
+        try:
+            _text_encoder = BgeTextEncoder.get()
+            _text_ready = True
+            _text_note = f"已加载本地 {TEXT_MODEL_ID} 中文文本向量模型（ONNX CPU）"
+        except Exception as exc:
+            _text_encoder = None
+            _text_ready = False
+            _text_note = f"本地中文语义模型未加载，继续使用已有匹配信号（{exc.__class__.__name__}）"
 
 
 def backfill_embeddings() -> None:
@@ -573,6 +614,34 @@ def backfill_embeddings() -> None:
         if changed:
             db.commit()
         marker.write_text(VISION_EMBED_VERSION, encoding="utf-8")
+    except Exception:
+        db.rollback()
+    finally:
+        db.close()
+
+
+def backfill_text_embeddings() -> None:
+    """Backfill local text vectors independently of the image model/version."""
+    if not _text_ready or _text_encoder is None:
+        return
+    marker = DATA_DIR / "text_embed_version.txt"
+    previous = marker.read_text(encoding="utf-8").strip() if marker.exists() else ""
+    force = previous != TEXT_EMBED_VERSION
+    db = SessionLocal()
+    try:
+        changed = 0
+        rows = db.query(Item).all()
+        for row in rows:
+            if getattr(row, "txt_vec", "") and not force:
+                continue
+            encoded = encode_text_field(row.title, row.desc, row.detail)
+            if not encoded:
+                continue
+            row.txt_vec = encoded
+            changed += 1
+        if changed:
+            db.commit()
+        marker.write_text(TEXT_EMBED_VERSION, encoding="utf-8")
     except Exception:
         db.rollback()
     finally:
@@ -627,7 +696,9 @@ def startup() -> None:
         db.close()
     ensure_team_admin()
     maybe_load_vision()
+    maybe_load_text()
     backfill_embeddings()
+    backfill_text_embeddings()
 
 
 class LoginBody(BaseModel):
@@ -694,15 +765,26 @@ class ReviewBody(BaseModel):
 
 @app.get("/api/health")
 def health(db: Session = Depends(db_session)):
+    if _vision_ready and _text_ready:
+        mode, mode_key = "图像+本地语义匹配", "multimodal"
+    elif _vision_ready:
+        mode, mode_key = "看图匹配（已加载图像模型）", "vision"
+    elif _text_ready:
+        mode, mode_key = "本地语义匹配（已加载文字模型）", "text"
+    else:
+        mode, mode_key = "快速匹配（未加载模型）", "fast"
     return {
         "ok": True,
         "name": "拾星 LostLink",
         "clip_ready": _vision_ready,
         "vision_ready": _vision_ready,
-        "mode": "看图匹配（已加载图像模型）" if _vision_ready else "快速匹配（未加载图像模型）",
-        "mode_key": "vision" if _vision_ready else "fast",
+        "mode": mode,
+        "mode_key": mode_key,
         "note": _vision_note,
         "vision_model": "OFA-Sys/chinese-clip-vit-base-patch16 视觉塔（ONNX fp16）" if _vision_ready else "",
+        "text_ready": _text_ready,
+        "text_model": TEXT_MODEL_ID + "（ONNX CPU）" if _text_ready else "",
+        "text_note": _text_note,
         "item_count": public_item_count(db),
         "user_count": db.query(User).filter(User.synthetic.is_(False)).count(),
         "threshold": MATCH_THRESHOLD,
@@ -1072,6 +1154,7 @@ def publish(
         image=image_field, contact=saved_contact, status="open",
         synthetic=False, display_name=user.nickname,
         img_vec=encode_image_field(image_field),
+        txt_vec=encode_text_field(title, clean_desc, detail),
         verify_question=question,
     )
     db.add(item)
@@ -1420,5 +1503,6 @@ def api_unknown(path: str):
 
 if WEB_DIR.exists():
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
+
 
 
