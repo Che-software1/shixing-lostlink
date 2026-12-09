@@ -356,18 +356,17 @@ async function viewHall() {
         <span>至</span>
         <input type="date" name="date_to" value="${esc(state.date_to)}" aria-label="结束日期">
       </div>
-      <input class="search" name="q" value="${esc(state.q)}" placeholder="支持类别与描述搜索">
       <div class="filter-actions">
+        <input class="search" name="q" value="${esc(state.q)}" placeholder="支持类别与描述搜索" aria-label="搜索失物信息">
         <button class="btn gold" type="submit">搜索</button>
         <button class="btn ghost" type="button" id="reset-filters">重置</button>
       </div>
     </form>
-    <p class="assist-note">发布后会自动匹配，并把接近的结果推到「消息」。联系对方请到详情查看 QQ，大厅不展示 QQ 号。</p>
-    <div class="kind-switch" role="tablist">
-      <button type="button" data-kind="found" class="${state.kind === "found" ? "on" : ""}">拾到</button>
-      <button type="button" data-kind="lost" class="${state.kind === "lost" ? "on" : ""}">丢失</button>
+    <div class="kind-switch" role="group" aria-label="启事类型">
+      <button type="button" data-kind="found" aria-pressed="${state.kind === "found"}" class="${state.kind === "found" ? "on" : ""}">拾到</button>
+      <button type="button" data-kind="lost" aria-pressed="${state.kind === "lost"}" class="${state.kind === "lost" ? "on" : ""}">丢失</button>
     </div>
-    <p class="count-line">共 <strong id="hall-count">0</strong> 条</p>
+    <p class="count-line"><span id="hall-kind-label">${state.kind === "found" ? "拾到信息" : "丢失信息"}</span><span>共 <strong id="hall-count">0</strong> 条</span></p>
     <div id="list"></div>`;
   const form = document.getElementById("filters");
   const whenSelect = form.querySelector("[name=when]");
@@ -437,7 +436,11 @@ async function viewHall() {
   document.querySelectorAll(".kind-switch [data-kind]").forEach(btn => {
     btn.onclick = () => {
       state.kind = btn.dataset.kind;
-      document.querySelectorAll(".kind-switch [data-kind]").forEach(el => el.classList.toggle("on", el === btn));
+        document.querySelectorAll(".kind-switch [data-kind]").forEach(el => {
+          el.classList.toggle("on", el === btn);
+          el.setAttribute("aria-pressed", String(el === btn));
+        });
+        document.getElementById("hall-kind-label").textContent = state.kind === "found" ? "拾到信息" : "丢失信息";
       saveHall(state);
       reload().catch(err => toast(err.message));
     };
