@@ -71,6 +71,7 @@ class Item(Base):
     demo_hint: Mapped[str] = mapped_column(String(200), default="")
     display_name: Mapped[str] = mapped_column(String(40), default="")
     img_vec: Mapped[str] = mapped_column(Text, default="")
+    txt_vec: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     owner: Mapped[User] = relationship()
 
@@ -126,6 +127,7 @@ def migrate_schema() -> None:
     with engine.begin() as conn:
         if engine.dialect.name == "postgresql":
             conn.execute(text("ALTER TABLE items ADD COLUMN IF NOT EXISTS img_vec TEXT DEFAULT ''"))
+            conn.execute(text("ALTER TABLE items ADD COLUMN IF NOT EXISTS txt_vec TEXT DEFAULT ''"))
             conn.execute(text("ALTER TABLE items ADD COLUMN IF NOT EXISTS verify_question TEXT DEFAULT ''"))
             conn.execute(text("ALTER TABLE items ADD COLUMN IF NOT EXISTS when_label VARCHAR(20) DEFAULT ''"))
             conn.execute(text("ALTER TABLE items ALTER COLUMN place TYPE VARCHAR(120)"))
@@ -143,6 +145,7 @@ def migrate_schema() -> None:
                 "claims": {c["name"] for c in insp.get_columns("claims")} if insp.has_table("claims") else set(),
             }
             _add_column(conn, "items", "img_vec", "img_vec TEXT DEFAULT ''", tables["items"])
+            _add_column(conn, "items", "txt_vec", "txt_vec TEXT DEFAULT ''", tables["items"])
             _add_column(conn, "items", "verify_question", "verify_question TEXT DEFAULT ''", tables["items"])
             _add_column(conn, "items", "when_label", "when_label VARCHAR(20) DEFAULT ''", tables["items"])
             _add_column(conn, "claims", "match_item_id", "match_item_id VARCHAR(40) DEFAULT ''", tables["claims"])
@@ -161,3 +164,4 @@ def migrate_schema() -> None:
 def init_db() -> None:
     Base.metadata.create_all(engine)
     migrate_schema()
+

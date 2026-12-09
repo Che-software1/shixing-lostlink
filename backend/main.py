@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 14138)
+Total output lines: 1508
+
 """拾星共享服务。所有人的启事进同一套 Postgres，手机网站和 APK 都连这里。"""
 from __future__ import annotations
 
@@ -28,6 +31,7 @@ if str(ROOT) not in sys.path:
 from app.core import lexicon as LX
 from app.core.encoder import VISION_EMBED_VERSION, as_vec, vec_to_text
 from app.core.matcher import Item as EngineItem, Matcher, Query
+from app.core.text_encoder import MODEL_ID as TEXT_MODEL_ID, TEXT_EMBED_VERSION, BgeTextEncoder
 from backend.db import Claim, Item, Notification, QqReveal, SessionLocal, SessionToken, User, init_db
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
@@ -44,6 +48,10 @@ _vision_ready = False
 _vision_encoder = None
 _vision_note = "图像模型尚未加载，当前使用文字和结构化匹配"
 _vision_lock = threading.Lock()
+_text_ready = False
+_text_encoder = None
+_text_note = "本地中文语义模型尚未加载"
+_text_lock = threading.Lock()
 
 app = FastAPI(title="拾星 LostLink", version="2.0.0", docs_url=None, redoc_url=None)
 
@@ -341,6 +349,7 @@ def to_engine(item: Item) -> EngineItem:
         image=item.image or "",
         status=item.status or "open",
         img_vec=as_vec(getattr(item, "img_vec", None)),
+        txt_vec=as_vec(getattr(item, "txt_vec", None)),
     )
 
 
@@ -363,6 +372,9 @@ def search_for(db: Session, item: Item, viewer: User | None, top_k: int = 8) -> 
         return []
     matcher = Matcher([to_engine(row) for row in pool])
     text = " ".join(x for x in (item.title, item.desc, item.detail) if x)
+    query_vector = encode_text(item.title, item.desc, item.detail, query=True)
+    if query_vector is None:
+        query_vector = as_vec(getattr(item, "txt_vec", None))
     query = Query(
         text=text,
         category=item.category or None,
@@ -371,6 +383,7 @@ def search_for(db: Session, item: Item, viewer: User | None, top_k: int = 8) -> 
         spot=item.spot or "",
         lost_time=item.time or None,
         image=item.image or None,
+        txt_vec=query_vector,
         img_vec=as_vec(getattr(item, "img_vec", None)),
     )
     found = {row.id: row for row in pool}
@@ -528,6 +541,24 @@ def encode_image_field(image_field: str | None) -> str:
         return ""
 
 
+def encode_text(title: str | None, desc: str | None, detail: str | None,
+                query: bool = False):
+    if not _text_ready or _text_encoder is None:
+        return None
+    text = " ".join(x.strip() for x in (title or "", desc or "", detail or "") if x and x.strip())
+    if not text:
+        return None
+    try:
+        return _text_encoder.encode_texts([text], query=query)[0]
+    except Exception:
+        return None
+
+
+def encode_text_field(title: str | None, desc: str | None, detail: str | None) -> str:
+    vec = encode_text(title, desc, detail)
+    return vec_to_text(vec) if vec is not None else ""
+
+
 def maybe_load_vision() -> None:
     global _vision_ready, _vision_encoder, _vision_note
     with _vision_lock:
@@ -547,6 +578,19 @@ def maybe_load_vision() -> None:
                 "全员共用这一套服务。图像模型未能加载，"
                 f"已降级为品类、颜色、地点、时间和文字匹配（{exc.__class__.__name__}）。"
             )
+
+
+def maybe_load_text() -> None:
+    global _text_ready, _text_encoder, _text_note
+    with _text_lock:
+        try:
+            _text_encoder = BgeTextEncoder.get()
+            _text_ready = True
+            _text_note = f"已加载本地 {TEXT_MODEL_ID} 中文文本向量模型（ONNX CPU）"
+        except Exception as exc:
+            _text_encoder = None
+            _text_ready = False
+            _text_note = f"本地中文语义模型未加载，继续使用已有匹配信号（{exc.__class__.__name__}）"
 
 
 def backfill_embeddings() -> None:
@@ -573,6 +617,34 @@ def backfill_embeddings() -> None:
         if changed:
             db.commit()
         marker.write_text(VISION_EMBED_VERSION, encoding="utf-8")
+    except Exception:
+        db.rollback()
+    finally:
+        db.close()
+
+
+def backfill_text_embeddings() -> None:
+    """Backfill local text vectors independently of the image model/version."""
+    if not _text_ready or _text_encoder is None:
+        return
+    marker = DATA_DIR / "text_embed_version.txt"
+    previous = marker.read_text(encoding="utf-8").strip() if marker.exists() else ""
+    force = previous != TEXT_EMBED_VERSION
+    db = SessionLocal()
+    try:
+        changed = 0
+        rows = db.query(Item).all()
+        for row in rows:
+            if getattr(row, "txt_vec", "") and not force:
+                continue
+            encoded = encode_text_field(row.title, row.desc, row.detail)
+            if not encoded:
+                continue
+            row.txt_vec = encoded
+            changed += 1
+        if changed:
+            db.commit()
+        marker.write_text(TEXT_EMBED_VERSION, encoding="utf-8")
     except Exception:
         db.rollback()
     finally:
@@ -625,212 +697,7 @@ def startup() -> None:
             print(f"unpublished {hidden} synthetic items from the public feed", flush=True)
     finally:
         db.close()
-    ensure_team_admin()
-    maybe_load_vision()
-    backfill_embeddings()
-
-
-class LoginBody(BaseModel):
-    phone: str | None = None
-    nickname: str | None = None
-    password: str
-
-
-class StudentLoginBody(BaseModel):
-    student_id: str
-    password: str
-
-
-class RegisterBody(BaseModel):
-    student_id: str
-    phone: str
-    qq: str
-    password: str
-
-
-PRIVATE_AUTH_PATHS = frozenset({"/api/auth/register", "/api/auth/login", "/api/auth/student-login", "/api/me/profile"})
-LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-
-
-@app.middleware("http")
-async def secure_student_auth(request: Request, call_next):
-    if request.method == "POST" and request.url.path.rstrip("/") in PRIVATE_AUTH_PATHS:
-        is_local = (
-            request.client is not None
-            and request.client.host in LOOPBACK_HOSTS
-            and request.url.hostname in LOOPBACK_HOSTS
-        )
-        if request.url.scheme != "https" and not is_local:
-            return JSONResponse({"detail": "请通过 HTTPS 注册或登录"}, status_code=403)
-    return await call_next(request)
-
-
-@app.exception_handler(RequestValidationError)
-async def safe_validation_error(request: Request, exc: RequestValidationError):
-    # FastAPI's default validation response can include copies of entered values.
-    if request.url.path.rstrip("/") in PRIVATE_AUTH_PATHS | {"/api/auth/login"}:
-        return JSONResponse({"detail": "请检查账号信息是否完整、格式是否正确"}, status_code=422)
-    return await request_validation_exception_handler(request, exc)
-
-
-def normalize_student_id(value: str) -> str:
-    return value.strip().upper()
-
-
-def normalize_phone(value: str) -> str:
-    phone = re.sub(r"[ -]", "", value.strip())
-    if re.fullmatch(r"1[3-9][0-9]{9}", phone):
-        phone = "+86" + phone
-    return phone
-
-
-class ClaimBody(BaseModel):
-    answer: str
-
-
-class ReviewBody(BaseModel):
-    action: str
-
-
-@app.get("/api/health")
-def health(db: Session = Depends(db_session)):
-    return {
-        "ok": True,
-        "name": "拾星 LostLink",
-        "clip_ready": _vision_ready,
-        "vision_ready": _vision_ready,
-        "mode": "看图匹配（已加载图像模型）" if _vision_ready else "快速匹配（未加载图像模型）",
-        "mode_key": "vision" if _vision_ready else "fast",
-        "note": _vision_note,
-        "vision_model": "OFA-Sys/chinese-clip-vit-base-patch16 视觉塔（ONNX fp16）" if _vision_ready else "",
-        "item_count": public_item_count(db),
-        "user_count": db.query(User).filter(User.synthetic.is_(False)).count(),
-        "threshold": MATCH_THRESHOLD,
-    }
-
-
-@app.get("/api/meta")
-def meta():
-    places: dict[str, list[str]] = {}
-    for building, spot, _xy in LX.PLACES:
-        places.setdefault(building, []).append(spot)
-    groups = [
-        {
-            "key": group_key,
-            "name": group_name,
-            "items": [{"key": key, "name": name} for key, name in leaves],
-        }
-        for group_key, group_name, leaves in LX.CATEGORY_GROUPS
-    ]
-    categories = [
-        {"key": key, "name": name, "group": group_key, "group_name": group_name}
-        for group_key, group_name, leaves in LX.CATEGORY_GROUPS
-        for key, name in leaves
-    ]
-    return {
-        "categories": categories,
-        "groups": groups,
-        "colors": list(LX.COLOR_RGB.keys()),
-        "places": [{"building": building, "spots": spots} for building, spots in places.items()],
-        "campus_places": list(LX.CAMPUS_PLACES),
-        "when_labels": list(LX.WHEN_LABELS),
-        "threshold": MATCH_THRESHOLD,
-    }
-
-
-@app.post("/api/auth/register")
-def register(body: RegisterBody, db: Session = Depends(db_session)):
-    raw_student_id = body.student_id.strip()
-    student_id = normalize_student_id(raw_student_id)
-    phone = normalize_phone(body.phone)
-    qq = body.qq.strip()
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{2,22}[A-Za-z0-9]", raw_student_id):
-        raise HTTPException(400, "学号须为 4 到 24 位字母、数字或中间带连字符")
-    if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone) or (
-        phone.startswith("+86") and not re.fullmatch(r"\+861[3-9][0-9]{9}", phone)
-    ):
-        raise HTTPException(400, "请填写 11 位大陆手机号，其他地区请带国际区号")
-    if db.query(User.id).filter(User.phone == phone).first() is not None:
-        raise HTTPException(409, "这个手机号已注册，请直接登录")
-    if not re.fullmatch(r"[1-9][0-9]{4,11}", qq):
-        raise HTTPException(400, "QQ 号须为 5 到 12 位数字，且不以 0 开头")
-    if len(body.password) > 128 or not new_password_ok(body.password):
-        raise HTTPException(400, "密码须为 8 到 128 位，并且同时包含字母和数字")
-    user = User(
-        id=new_id("u"), nickname=f"拾星同学·{secrets.token_hex(6)}",
-        real_name="", student_id=student_id, phone=phone, qq=qq,
-        password_hash=hash_password(body.password), contact="", synthetic=False, is_admin=False,
-    )
-    db.add(user)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        if db.query(User.id).filter(User.student_id == student_id).first() is not None:
-            raise HTTPException(409, "这个学号已注册，请使用学号登录")
-        raise
-    return {"token": issue_token(db, user), "user": user_public(user)}
-
-
-@app.post("/api/auth/login")
-def login(body: LoginBody, db: Session = Depends(db_session)):
-    if body.phone:
-        phone = normalize_phone(body.phone)
-        if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
-            raise HTTPException(400, "请填写有效手机号")
-        users = db.query(User).filter(User.phone == phone).all()
-        if len(users) > 1:
-            raise HTTPException(409, "这个手机号关联多个旧账号，请联系管理员")
-        user = users[0] if users else None
-        error = "手机号或密码不对"
-    elif body.nickname:
-        user = db.query(User).filter(User.nickname == body.nickname.strip()).one_or_none()
-        error = "昵称或密码不对"
-    else:
-        raise HTTPException(400, "请输入手机号和密码")
-    if user is None or len(body.password) > 128 or not check_password(body.password, user.password_hash):
-        raise HTTPException(400, error)
-    if body.phone and user.student_id and not profile_complete(user):
-        raise HTTPException(403, "请先补全手机号和 QQ 号")
-    if body.phone and not user.student_id:
-        raise HTTPException(403, "请使用原昵称登录并补全账号资料")
-    return {"token": issue_token(db, user), "user": user_public(user)}
-
-
-@app.post("/api/auth/student-login")
-def student_login(body: StudentLoginBody, db: Session = Depends(db_session)):
-    student_id = normalize_student_id(body.student_id)
-    user = db.query(User).filter(User.student_id == student_id).one_or_none()
-    if user is None or len(body.password) > 128 or not check_password(body.password, user.password_hash):
-        raise HTTPException(400, "学号或密码不对")
-    return {"token": issue_token(db, user), "user": user_public(user)}
-
-
-class ProfileBody(BaseModel):
-    student_id: str
-    phone: str
-    qq: str
-
-
-@app.get("/api/me")
-def me(user: User = Depends(current_user)):
-    data = user_public(user)
-    data["contact"] = user.contact or ""
-    return data
-
-
-@app.post("/api/me/profile")
-def complete_profile(body: ProfileBody, user: User = Depends(current_user), db: Session = Depends(db_session)):
-    raw_student_id = body.student_id.strip()
-    student_id = normalize_student_id(raw_student_id)
-    qq = body.qq.strip()
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{2,22}[A-Za-z0-9]", raw_student_id):
-        raise HTTPException(400, "学号须为 4 到 24 位字母、数字或中间带连字符")
-    if not re.fullmatch(r"[1-9][0-9]{4,11}", qq):
-        raise HTTPException(400, "QQ 号须为 5 到 12 位数字，且不以 0 开头")
-    if user.student_id and user.student_id != student_id:
-        raise HTTPException(400, "学号已绑定，不能改成另一个学号")
-    phone = normalize_phone(body.phone)
+    ens…2138 tokens truncated…ize_phone(body.phone)
     if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone) or (
         phone.startswith("+86") and not re.fullmatch(r"\+861[3-9][0-9]{9}", phone)
     ):
@@ -1072,6 +939,7 @@ def publish(
         image=image_field, contact=saved_contact, status="open",
         synthetic=False, display_name=user.nickname,
         img_vec=encode_image_field(image_field),
+        txt_vec=encode_text_field(title, clean_desc, detail),
         verify_question=question,
     )
     db.add(item)
@@ -1420,5 +1288,6 @@ def api_unknown(path: str):
 
 if WEB_DIR.exists():
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
+
 
 

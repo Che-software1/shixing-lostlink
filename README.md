@@ -59,6 +59,25 @@ docker compose -f docker-compose.yml -f docker-compose.vision.yml up -d --build
 
 不再需要图像匹配时，按默认 Compose 命令重建 API 容器即可，无需删除数据卷。
 
+### 可选：启用本地中文语义模型
+
+匹配还可启用 BAAI/bge-small-zh-v1.5 文本向量模型。模型通过 ONNX Runtime 在 API 容器内 CPU 推理，不调用外部模型 API；首次启动会为已有启事补文本向量，之后发布启事时自动生成。`/api/health` 的 `text_ready` 为 `true` 表示已加载。缺少模型文件时服务会继续运行，并保留原来的匹配方式。
+
+先在服务器下载 ONNX 模型目录（权重约 248 MB；模型卡列出 MIT 许可）：
+
+```bash
+python -m pip install -U huggingface_hub
+hf download onnx-community/bge-small-zh-v1.5-ONNX --local-dir models/bge-small-zh-v1.5-onnx
+```
+
+至少需要 `models/bge-small-zh-v1.5-onnx/onnx/model.onnx` 和 `models/bge-small-zh-v1.5-onnx/tokenizer.json`。然后给 Compose 命令追加 `-f docker-compose.text.yml`，并重建 API。例如仅启用文本模型：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.text.yml up -d --build api
+```
+
+已有 HTTPS 和图像模型的部署要保留原来的 Compose 文件，并同时追加 `-f docker-compose.text.yml`；不要换 Compose 项目名，也不要执行 `down -v`。要停用时从后续 Compose 命令移除文本覆盖文件并重建 API 即可；数据库中的文本向量会保留，不影响原匹配路径。
+
 ### 无 Docker（开发）
 
 1. 准备 Postgres，在当前 shell 设置并导出 `DATABASE_URL`（直接运行 Uvicorn 时不会自动读取 `.env`）
@@ -98,3 +117,4 @@ docker compose -f docker-compose.yml -f docker-compose.vision.yml up -d --build
 ## 协作约定
 
 改动在 PR 内审查；不自动合并、不自动部署。
+

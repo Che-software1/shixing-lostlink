@@ -1,0 +1,12 @@
+services:
+  api:
+    environment:
+      SHIXING_TEXT_MODEL_DIR: /app/models/bge-small-zh-v1.5-onnx
+    volumes:
+      - type: bind
+        source: ${SHIXING_TEXT_MODEL_DIR:-./models/bge-small-zh-v1.5-onnx}
+        target: /app/models/bge-small-zh-v1.5-onnx
+        read_only: true
+        bind:
+          create_host_path: false
+

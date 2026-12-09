@@ -3,7 +3,7 @@
 
 多信号融合排序：
     结构化信号（品类/颜色/地点/时间）
-  + 语义信号（Chinese-CLIP 图-图 / 文-图 / 文-文，权重缺失时为 0）
+  + 语义信号（Chinese-CLIP 图-图 + BGE 本地文本向量）
   + 字面信号（字符 bigram 与单字重合、细节特征重合）
   + 无 CLIP 时的弱图像信号（颜色分布，权重压低，避免「都是深色」就互相命中）
 → 冷启动线性权重 + sigmoid。这里没有另训排序模型。
@@ -26,20 +26,23 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 FEATURE_NAMES = [
     "s_cat", "s_color", "s_place", "s_time", "s_img",
-    "s_txtimg", "s_txttxt", "s_kw", "s_detail", "s_cat_img",
+    "s_txtimg", "s_txttxt", "s_kw", "s_detail", "s_cat_img", "s_semantic",
 ]
 FEATURE_CN = {
     "s_cat": "品类一致", "s_color": "颜色接近", "s_place": "地点接近",
     "s_time": "时间吻合", "s_img": "照片相似", "s_txtimg": "描述↔照片",
     "s_txttxt": "描述↔描述", "s_kw": "关键词重合", "s_detail": "细节特征",
     "s_cat_img": "识图品类",
+    "s_semantic": "语义相似",
 }
 # 冷启动权重。没有另训排序模型；CLIP 三项缺失时保持 0，不假装有语义分。
-DEFAULT_W = np.array([2.2, 1.4, 1.0, 0.8, 2.5, 1.6, 1.3, 0.9, 1.2, 0.6], dtype=np.float32)
+DEFAULT_W = np.array([2.2, 1.4, 1.0, 0.8, 2.5, 1.6, 1.3, 0.9, 1.2, 0.6, 1.6], dtype=np.float32)
 DEFAULT_B = -3.2
 # Chinese-CLIP fp16 实测：异物余弦常到 ~0.85，同物配对约 0.97+。floor 提到 0.85，避免异物吃到「照片相似」。
 VISION_COS_FLOOR = 0.85
 VISION_COS_SPAN = 0.14
+TEXT_COS_FLOOR = 0.48
+TEXT_COS_SPAN = 0.32
 _HIST_CACHE: dict[str, np.ndarray | None] = {}
 
 
@@ -108,6 +111,11 @@ def known_category(category: str | None) -> bool:
 def vision_cosine_score(cos: float) -> float:
     """把视觉余弦映射到 [0, 1]。低于 floor 视为不像，接近 0.95 才算很像。"""
     return float(np.clip((float(cos) - VISION_COS_FLOOR) / VISION_COS_SPAN, 0.0, 1.0))
+
+
+def text_semantic_score(cos: float) -> float:
+    """Calibrate raw BGE cosine conservatively; generic topical similarity gets no boost."""
+    return float(np.clip((float(cos) - TEXT_COS_FLOOR) / TEXT_COS_SPAN, 0.0, 1.0))
 
 
 def image_color_similarity(path_a: str | None, path_b: str | None) -> float | None:
@@ -248,7 +256,15 @@ class Matcher:
     def __init__(self, items: Sequence[Item], weights: np.ndarray | None = None,
                  bias: float | None = None) -> None:
         self.items = list(items)
-        self.w = np.asarray(weights if weights is not None else DEFAULT_W, dtype=np.float32)
+        selected_weights = np.asarray(
+            weights if weights is not None else DEFAULT_W, dtype=np.float32
+        )
+        # Keep existing 10-feature ranker files compatible after adding BGE semantics.
+        if selected_weights.size == len(FEATURE_NAMES) - 1:
+            selected_weights = np.append(selected_weights, DEFAULT_W[-1])
+        if selected_weights.size != len(FEATURE_NAMES):
+            selected_weights = DEFAULT_W.copy()
+        self.w = selected_weights
         self.b = float(DEFAULT_B if bias is None else bias)
         self.lock = threading.Lock()
 
@@ -286,10 +302,10 @@ class Matcher:
                 f[4] = hist * 0.42
                 if known_category(q.category) and known_category(it.category) and q.category != it.category:
                     f[4] = 0.0
-        if q.txt_vec is not None and it.img_vec is not None:
-            f[5] = float(np.dot(q.txt_vec, it.img_vec))
+        # Text vectors now come from BGE and must never be compared with the
+        # Chinese-CLIP image space. The deployed CLIP package has no text tower.
         if q.txt_vec is not None and it.txt_vec is not None:
-            f[6] = float(np.dot(q.txt_vec, it.txt_vec))
+            f[10] = text_semantic_score(float(np.dot(q.txt_vec, it.txt_vec)))
 
         f[7] = text_overlap(q.text, it.desc + it.title)
         f[8] = text_overlap(q.text, it.detail)
@@ -407,3 +423,4 @@ def load_weights(path: str | None = None) -> tuple[np.ndarray | None, float | No
         return None, None
     d = json.load(open(path, encoding="utf-8"))
     return np.array(d["weights"], dtype=np.float32), float(d["bias"])
+
