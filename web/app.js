@@ -739,10 +739,24 @@ async function viewItem(itemId) {
     </article>
     ${claimHtml}
     <button class="btn ghost" type="button" id="see">查看自动匹配</button>
+    ${it.mine ? '<button class="btn reject" type="button" id="delete-item">删除这条启事</button>' : ""}
     <button class="btn ghost" type="button" id="back-list">返回列表</button>
     <p class="foot-note">本站为西工大学生自建的拾星 LostLink，非学校官方平台。自动匹配只作辅助，不介入物品归属。请勿向任何人转账或提供验证码。</p>`;
   document.getElementById("see").onclick = () => go("matches/" + encodeURIComponent(it.id));
   document.getElementById("back-list").onclick = () => go("hall");
+  const deleteButton = document.getElementById("delete-item");
+  if (deleteButton) deleteButton.onclick = async () => {
+    if (!window.confirm("确定删除这条启事吗？删除后无法恢复，相关匹配消息也会一并删除。")) return;
+    deleteButton.disabled = true;
+    try {
+      await api("/api/items/" + encodeURIComponent(it.id), { method: "DELETE" });
+      toast("启事已删除");
+      go("hall");
+    } catch (err) {
+      toast(err.message || "删除失败，请稍后重试");
+      deleteButton.disabled = false;
+    }
+  };
   const reveal = document.getElementById("reveal-qq");
   if (reveal) reveal.onclick = async () => {
     if (!token()) { go("login"); return; }
@@ -876,5 +890,7 @@ async function boot() {
   else render();
 }
 boot();
+
+
 
 
