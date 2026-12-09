@@ -85,11 +85,22 @@ def preprocess_image(image: str | Image.Image) -> np.ndarray:
 
 
 def preprocess_image_views(image: str | Image.Image) -> np.ndarray:
-    """Encode a standard center crop and a full-frame view so edge-positioned items remain visible."""
+    """Create complementary views: standard crop, tighter item crop, and the full scene."""
     from PIL import Image, ImageOps
 
     source = Image.open(image) if isinstance(image, str) else image.copy()
     source = ImageOps.exif_transpose(source).convert("RGB")
+    center_crop = preprocess_image(source)
+
+    # Lost-item photos often show a small object in the middle of a desk or floor.
+    # A tighter square gives its shape and markings more pixels without requiring
+    # an extra detector. Keep the regular and full-frame views for off-center items.
+    width, height = source.size
+    crop_size = max(1, int(round(min(width, height) * 0.72)))
+    left = max(0, (width - crop_size) // 2)
+    top = max(0, (height - crop_size) // 2)
+    detail_crop = source.crop((left, top, left + crop_size, top + crop_size))
+
     full_frame = ImageOps.pad(
         source,
         (IMAGE_SIZE, IMAGE_SIZE),
@@ -98,12 +109,12 @@ def preprocess_image_views(image: str | Image.Image) -> np.ndarray:
         centering=(0.5, 0.5),
     )
     return np.concatenate(
-        (preprocess_image(source), preprocess_image(full_frame)),
+        (center_crop, preprocess_image(detail_crop), preprocess_image(full_frame)),
         axis=0,
     )
 
 
-VISION_EMBED_VERSION = "cnclip-vitb16-center-fullframe-2"
+VISION_EMBED_VERSION = "cnclip-vitb16-center-detail-fullframe-3"
 
 
 class ClipEncoder:
@@ -152,10 +163,15 @@ class ClipEncoder:
             pixels = np.concatenate([preprocess_image_views(im) for im in chunk], axis=0)
             with self._infer_lock:
                 feat = self.session.run([self.output_name], {self.input_name: pixels})[0]
-            views = l2norm(feat.astype(np.float32)).reshape(len(chunk), 2, -1)
-            out.append(l2norm(views.mean(axis=1)))
+            views = l2norm(feat.astype(np.float32)).reshape(len(chunk), 3, -1)
+            # Prefer object detail while preserving context to avoid overfitting
+            # to a single crop when the item is off-center.
+            pooled = views[:, 0] * 0.4 + views[:, 1] * 0.4 + views[:, 2] * 0.2
+            out.append(l2norm(pooled))
         return np.concatenate(out, axis=0).astype(np.float32)
 
     def encode_texts(self, texts: Sequence[str], batch_size: int = 16) -> np.ndarray:
         """当前部署只加载视觉塔，文向量留空，避免假装有跨模态编码。"""
         return np.zeros((len(texts), self.dim), dtype=np.float32)
+
+
