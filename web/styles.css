@@ -951,11 +951,11 @@ input[type="file"] {
 }
 .filter-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 .filter-grid label { margin: 0; font-size: 12px; color: var(--muted); }
-.filter-grid select { min-height: 40px; margin-top: 4px; padding: 6px 8px; font-size: 13px; }
+.filter-grid select { min-height: 42px; margin-top: 4px; padding: 6px 10px; font-size: 14px; }
 .date-range {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -964,8 +964,10 @@ input[type="file"] {
   margin-top: 10px;
 }
 .date-range span { color: var(--muted); font-size: 13px; }
-.filter-card .search { margin: 10px 0; }
-.filter-actions { display: grid; grid-template-columns: 1.4fr 0.8fr; gap: 8px; }
+.filter-card .search { margin: 0; min-width: 0; }
+.filter-actions { display: grid; grid-template-columns: minmax(0, 1fr) 66px 64px; gap: 7px; margin-top: 10px; }
+.filter-actions .btn { min-height: 44px; padding: 6px 4px; font-size: 13px; white-space: nowrap; }
+.filter-actions .search { font-size: 14px; padding-left: 36px; background-position-x: 10px; }
 .kind-switch {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -986,26 +988,26 @@ input[type="file"] {
   color: var(--primary);
   box-shadow: inset 0 -2px 0 var(--primary);
 }
-.count-line { margin: 0 4px 10px; color: var(--muted); font-size: 13px; }
+.count-line { display: flex; justify-content: space-between; margin: 0 4px 10px; color: var(--muted); font-size: 13px; }
 .count-line strong { color: var(--ink); font-weight: 700; }
 .post {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr) auto;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
   gap: 10px;
-  align-items: start;
+  align-items: center;
   background: #fff;
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 12px;
+  border-radius: 14px;
+  padding: 10px;
   margin-bottom: 10px;
 }
 .post > img,
 .post > .ph,
 .detail-head img,
 .detail-head .ph {
-  width: 72px;
-  height: 72px;
-  max-height: 72px;
+  width: 64px;
+  height: 64px;
+  max-height: 64px;
   aspect-ratio: 1;
   border-radius: 10px;
   object-fit: cover;
@@ -1253,4 +1255,5 @@ input[type="file"] {
   .hero { padding: 28px 26px 24px; }
   .card-row { grid-template-columns: 128px minmax(0, 1fr); min-height: 128px; }
   .card-row > img, .card-row > .ph { width: 128px; min-height: 128px; }
+  .filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
