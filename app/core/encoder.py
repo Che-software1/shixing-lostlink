@@ -136,7 +136,9 @@ class ClipEncoder:
         self.session = ort.InferenceSession(
             str(self.path), options, providers=["CPUExecutionProvider"]
         )
-        self.input_name = self.session.get_inputs()[0].name
+        model_input = self.session.get_inputs()[0]
+        self.input_name = model_input.name
+        self.dynamic_batch = not isinstance(model_input.shape[0], int)
         self.output_name = self.session.get_outputs()[0].name
         self.dim = EMBED_DIM
         self.model_id = MODEL_NAME
@@ -161,8 +163,20 @@ class ClipEncoder:
         for i in range(0, len(images), batch_size):
             chunk = images[i:i + batch_size]
             pixels = np.concatenate([preprocess_image_views(im) for im in chunk], axis=0)
+            # Square photos can have identical standard and full-frame views.
+            # Reuse that result only when the model allows a variable batch.
+            indices = list(range(len(pixels)))
+            if self.dynamic_batch:
+                for start in range(0, len(pixels), 3):
+                    if np.array_equal(pixels[start], pixels[start + 2]):
+                        indices[start + 2] = start
+            unique = sorted(set(indices))
+            model_pixels = pixels if len(unique) == len(indices) else pixels[unique]
             with self._infer_lock:
-                feat = self.session.run([self.output_name], {self.input_name: pixels})[0]
+                feat = self.session.run([self.output_name], {self.input_name: model_pixels})[0]
+            if len(unique) != len(indices):
+                positions = {index: pos for pos, index in enumerate(unique)}
+                feat = feat[[positions[index] for index in indices]]
             views = l2norm(feat.astype(np.float32)).reshape(len(chunk), 3, -1)
             # Prefer object detail while preserving context to avoid overfitting
             # to a single crop when the item is off-center.
