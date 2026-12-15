@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import base64
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -305,6 +307,15 @@ def status_label(status: str) -> str:
 
 def public_item(db: Session, item: Item, viewer: User | None) -> dict:
     revealed, contact = revealed_contact(db, item, viewer)
+    image = image_url(item.image)
+    if item.status == "claimed" and can_view_item(db, item, viewer):
+        photo_path = uploaded_photo_path(item.image)
+        if photo_path is not None and photo_path.is_file():
+            mime = mimetypes.guess_type(photo_path.name)[0] or "application/octet-stream"
+            encoded = base64.b64encode(photo_path.read_bytes()).decode("ascii")
+            image = f"data:{mime};base64,{encoded}"
+        elif photo_path is not None:
+            image = ""
     return {
         "id": item.id,
         "kind": item.kind,
@@ -318,7 +329,7 @@ def public_item(db: Session, item: Item, viewer: User | None) -> dict:
         "spot": item.spot,
         "time": item.time,
         "when_label": getattr(item, "when_label", "") or "",
-        "image": image_url(item.image),
+        "image": image,
         "status": item.status,
         "status_label": status_label(item.status),
         "display_name": item.display_name or (item.owner.nickname if item.owner else ""),
@@ -432,15 +443,45 @@ def notify_best(db: Session, item: Item, viewer: User | None) -> list[dict]:
 
 
 def is_public_item(item: Item) -> bool:
-    """大厅和匹配只展示同学真实发布的启事，不把已下架的合成种子数据当成在招领。"""
+    """Whether an item may be seen by everyone in the public plaza."""
     if item is None:
         return False
-    if item.synthetic or item.demo or item.status == HIDDEN_STATUS:
+    if item.synthetic or item.demo or item.status in (HIDDEN_STATUS, "claimed"):
         return False
     owner = getattr(item, "owner", None)
     if owner is not None and owner.synthetic:
         return False
     return True
+
+
+def can_view_item(db: Session, item: Item | None, viewer: User | None) -> bool:
+    """Claimed item details are limited to the two people in the approved pair."""
+    if item is None:
+        return False
+    if item.status != "claimed":
+        return is_public_item(item) or bool(viewer and viewer.id == item.owner_id)
+    if viewer is None:
+        return False
+
+    approved_claims = (
+        db.query(Claim)
+        .filter(
+            ((Claim.item_id == item.id) | (Claim.match_item_id == item.id)),
+            Claim.status == "approved",
+        )
+        .all()
+    )
+    for claim in approved_claims:
+        found = db.get(Item, claim.item_id)
+        paired = db.get(Item, claim.match_item_id) if claim.match_item_id else None
+        participants = {claim.claimer_id}
+        if found is not None:
+            participants.add(found.owner_id)
+        if paired is not None:
+            participants.add(paired.owner_id)
+        if viewer.id in participants:
+            return True
+    return False
 
 
 
@@ -449,7 +490,7 @@ def public_item_count(db: Session) -> int:
 
 
 def notification_visible(db: Session, note: Notification, user: User) -> bool:
-    """普通同学看不到指向已下架合成种子启事的消息。"""
+    """Hide notifications that point to items the recipient cannot view."""
     targets = []
     if note.item_id:
         targets.append(db.get(Item, note.item_id))
@@ -458,9 +499,7 @@ def notification_visible(db: Session, note: Notification, user: User) -> bool:
     targets = [item for item in targets if item is not None]
     if not targets:
         return True
-    if any(is_public_item(item) for item in targets):
-        return True
-    return any(item.owner_id == user.id for item in targets)
+    return all(can_view_item(db, item, user) for item in targets)
 
 
 def hide_synthetic_items(db: Session) -> int:
@@ -976,7 +1015,7 @@ def list_items(
     db: Session = Depends(db_session),
 ):
     rows = db.query(Item).order_by(Item.created_at.desc()).all()
-    rows = [row for row in rows if is_public_item(row)]
+    rows = [row for row in rows if can_view_item(db, row, viewer)]
     if category and category.strip() and category.strip() != "全部":
         selected = category.strip()
         rows = [row for row in rows if _category_selected(row, selected)]
@@ -1057,7 +1096,7 @@ def item_detail(item_id: str, viewer: User | None = Depends(optional_user), db: 
     item = db.get(Item, item_id)
     if item is None:
         raise HTTPException(404, "没有这条启事")
-    if not is_public_item(item) and not (viewer and viewer.id == item.owner_id):
+    if not can_view_item(db, item, viewer):
         raise HTTPException(404, "没有这条启事")
     body = public_item(db, item, viewer)
     paired = matched_lost_for_found(db, viewer, item) if viewer else None
@@ -1125,7 +1164,7 @@ def item_matches(item_id: str, viewer: User | None = Depends(optional_user), db:
     item = db.get(Item, item_id)
     if item is None:
         raise HTTPException(404, "没有这条启事")
-    if not is_public_item(item) and not (viewer and viewer.id == item.owner_id):
+    if not can_view_item(db, item, viewer):
         raise HTTPException(404, "没有这条启事")
     return {"item": public_item(db, item, viewer), "matches": search_for(db, item, viewer)}
 
@@ -1259,7 +1298,7 @@ def delete_item(
 def reveal_qq(item_id: str, user: User = Depends(current_user), db: Session = Depends(db_session)):
     """详情里查看发布者 QQ。大厅接口不返回 QQ。同一用户每小时最多新查看 3 条。"""
     item = db.get(Item, item_id)
-    if item is None or (not is_public_item(item) and item.owner_id != user.id):
+    if item is None or not can_view_item(db, item, user):
         raise HTTPException(404, "没有这条启事")
     owner = db.get(User, item.owner_id)
     qq = (owner.qq or "").strip() if owner else ""
@@ -1512,7 +1551,17 @@ def media_raw(name: str):
 
 
 @app.get("/media/uploads/{name}")
-def media_uploads(name: str):
+def media_uploads(
+    name: str,
+    viewer: User | None = Depends(optional_user),
+    db: Session = Depends(db_session),
+):
+    if Path(name).name != name:
+        raise HTTPException(404, "没有这张图片")
+    image_values = (f"data/uploads/{name}", f"uploads/{name}")
+    linked_items = db.query(Item).filter(Item.image.in_(image_values)).all()
+    if any(item.status == "claimed" and not can_view_item(db, item, viewer) for item in linked_items):
+        raise HTTPException(404, "没有这张图片")
     return media_file(UPLOAD_DIR, name)
 
 
