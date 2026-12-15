@@ -64,14 +64,19 @@ docker compose -f docker-compose.yml -f docker-compose.vision.yml up -d --build
 
 匹配还可启用 BAAI/bge-small-zh-v1.5 文本向量模型。模型通过 ONNX Runtime 在 API 容器内 CPU 推理，不调用外部模型 API；首次启动会为已有启事补文本向量，之后发布启事时自动生成。`/api/health` 的 `text_ready` 为 `true` 表示已加载。缺少模型文件时服务会继续运行，并保留原来的匹配方式。
 
-先在服务器下载 ONNX 模型目录（权重约 248 MB；模型卡列出 MIT 许可）：
+以下命令只下载当前加载器需要的三个文件，约 95 MB，不下载其他精度的版本。
 
 ```bash
 python -m pip install -U huggingface_hub
-hf download onnx-community/bge-small-zh-v1.5-ONNX --local-dir models/bge-small-zh-v1.5-onnx
+hf download onnx-community/bge-small-zh-v1.5-ONNX \
+  tokenizer.json onnx/model.onnx onnx/model.onnx_data \
+  --revision 18e2da99700c49ed48c0a0e3683da39348fbbb36 \
+  --local-dir models/bge-small-zh-v1.5-onnx
 ```
 
-至少需要 `models/bge-small-zh-v1.5-onnx/onnx/model.onnx` 和 `models/bge-small-zh-v1.5-onnx/tokenizer.json`。然后给 Compose 命令追加 `-f docker-compose.text.yml`，并重建 API。例如仅启用文本模型：
+如果手动复制，请保留目录结构：`tokenizer.json` 在模型目录根部，`onnx/model.onnx` 和 `onnx/model.onnx_data` 必须放在同一个 `onnx/` 目录。`model.onnx_data` 是图文件引用的外部权重，不能省略，也不能用其他精度的同类文件替代。
+
+然后给 Compose 命令追加 `-f docker-compose.text.yml`，并重建 API。例如仅启用文本模型：
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.text.yml up -d --build api
