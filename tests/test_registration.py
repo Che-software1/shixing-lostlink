@@ -19,7 +19,7 @@ class RegistrationTest(unittest.TestCase):
         self.enterContext(patch.object(main, "SessionLocal", self.sessions))
         self.client = TestClient(main.app, base_url="https://example.test")
         self.addCleanup(self.client.close)
-        self.payload = dict(student_id="demo-042", phone="+12025550101",
+        self.payload = dict(real_name="  合成同学  ", student_id="demo-042", phone="+12025550101",
                             qq="123456789", password="Example123")
 
     def test_register_and_use_student_login_without_exposing_private_fields(self):
@@ -30,13 +30,16 @@ class RegistrationTest(unittest.TestCase):
         with self.sessions() as session:
             student = session.get(db.User, account["user"]["id"])
             self.assertEqual((student.real_name, student.student_id, student.phone, student.qq),
-                             ("", "DEMO-042", "+12025550101", "123456789"))
+                             ("合成同学", "DEMO-042", "+12025550101", "123456789"))
             self.assertTrue(main.check_password(self.payload["password"], student.password_hash))
             self.assertEqual(student.contact, "")
         profile = self.client.get("/api/me", headers={"Authorization": "Bearer " + account["token"]}).json()
         for field in ("real_name", "student_id", "phone", "qq", "password", "password_hash"):
             self.assertNotIn(field, account["user"])
             self.assertNotIn(field, profile)
+        self.assertEqual(self.client.post("/api/auth/login", json={
+            "phone": self.payload["phone"], "password": self.payload["password"]
+        }).status_code, 200)
         auth = {"student_id": "DEMO-042", "password": "Example123"}
         self.assertEqual(self.client.post("/api/auth/student-login", json=auth).status_code, 200)
         self.assertEqual(self.client.post("/api/auth/login", json={
@@ -45,6 +48,17 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/auth/register", json={
             **self.payload, "student_id": "DEMO-042"
         }).status_code, 409)
+
+    def test_missing_or_blank_name_does_not_create_an_account(self):
+        missing = {key: value for key, value in self.payload.items() if key != "real_name"}
+        for payload, status in ((missing, 422), ({**self.payload, "real_name": " \t　"}, 400),
+                                ({**self.payload, "real_name": "测" * 51}, 400),
+                                ({**self.payload, "real_name": "测\n试"}, 400)):
+            with self.subTest(status=status):
+                response = self.client.post("/api/auth/register", json=payload)
+                self.assertEqual(response.status_code, status)
+        with self.sessions() as session:
+            self.assertEqual(session.query(db.User).count(), 0)
 
     def test_validation_redacts_values_and_legacy_login_still_works(self):
         bad = self.client.post("/api/auth/register", json={**self.payload, "phone": 12345678})

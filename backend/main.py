@@ -752,6 +752,7 @@ class StudentLoginBody(BaseModel):
 
 
 class RegisterBody(BaseModel):
+    real_name: str
     student_id: str
     phone: str
     qq: str
@@ -861,6 +862,9 @@ def meta():
 
 @app.post("/api/auth/register")
 def register(body: RegisterBody, db: Session = Depends(db_session)):
+    real_name = body.real_name.strip()
+    if not real_name or len(real_name) > 50 or re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", real_name):
+        raise HTTPException(400, "请填写姓名（1 到 50 个字符，不含控制字符）")
     raw_student_id = body.student_id.strip()
     student_id = normalize_student_id(raw_student_id)
     phone = normalize_phone(body.phone)
@@ -879,7 +883,7 @@ def register(body: RegisterBody, db: Session = Depends(db_session)):
         raise HTTPException(400, "密码须为 8 到 128 位，并且同时包含字母和数字")
     user = User(
         id=new_id("u"), nickname=f"拾星同学·{secrets.token_hex(6)}",
-        real_name="", student_id=student_id, phone=phone, qq=qq,
+        real_name=real_name, student_id=student_id, phone=phone, qq=qq,
         password_hash=hash_password(body.password), contact="", synthetic=False, is_admin=False,
     )
     db.add(user)

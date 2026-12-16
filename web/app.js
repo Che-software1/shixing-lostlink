@@ -173,10 +173,12 @@ function authForm(mode) {
   const secure = location.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const title = registering ? "创建拾星账号" : "登录拾星";
   const description = registering
-    ? "注册需要学号、手机号和 QQ 号。之后用手机号登录。"
+    ? "请填写姓名、学号、手机号、QQ 号和密码。注册后用手机号登录。"
     : "使用手机号和密码登录。QQ 只在详情里查看。";
   setChrome(registering ? "注册" : "登录", "校园失物招领", false);
   const identity = registering ? `
+    <label for="auth-name">姓名</label>
+    <input id="auth-name" name="real_name" autocomplete="name" required placeholder="请输入姓名">
     <label for="auth-student">学号</label>
     <input id="auth-student" name="student_id" autocomplete="username" autocapitalize="characters" spellcheck="false" required minlength="4" maxlength="24" placeholder="请输入学号">
     <label for="auth-phone">手机号</label>
@@ -194,7 +196,7 @@ function authForm(mode) {
         ${identity}
         <label for="auth-password">密码</label>
         <input id="auth-password" name="password" required minlength="${registering ? 8 : 1}" ${registering ? 'maxlength="128" aria-describedby="auth-password-hint"' : ""} type="password" autocomplete="${registering ? "new-password" : "current-password"}" placeholder="${registering ? "设置密码" : "请输入密码"}">
-        ${registering ? '<p id="auth-password-hint" class="field-hint">8 到 128 位，至少包含一个字母和一个数字。</p><p class="field-hint account-privacy">学号和 QQ 不会出现在大厅卡片上。对方只能在详情里点「查看 QQ 号」，每小时最多 3 条。</p>' : ""}
+        ${registering ? '<p id="auth-password-hint" class="field-hint">8 到 128 位，至少包含一个字母和一个数字。</p><p class="field-hint account-privacy">姓名仅用于账号资料，不会公开展示。学号和 QQ 不会出现在大厅卡片上。符合查看条件的用户可在详情里点「查看 QQ 号」。</p>' : ""}
         <p class="hint account-error" id="auth-error" role="alert" hidden></p>
         <button class="btn gold" id="auth-submit" type="submit">${registering ? "注册并登录" : "登录"}</button>
       </fieldset>
@@ -233,6 +235,10 @@ function authForm(mode) {
     const password = read("password");
     let endpoint, body;
     if (registering) {
+      const real_name = read("real_name").trim();
+      if (!real_name || [...real_name].length > 50 || /[\x00-\x1f\x7f-\x9f\uD800-\uDFFF]/u.test(real_name)) {
+        showError("请填写姓名（1 到 50 个字符，不含控制字符）"); return;
+      }
       const student_id = read("student_id").trim();
       const phone = read("phone").trim();
       const qq = read("qq").trim();
@@ -244,7 +250,7 @@ function authForm(mode) {
         showError("密码须为 8 到 128 位，并且同时包含字母和数字"); return;
       }
       endpoint = "/api/auth/register";
-      body = { student_id, phone, qq, password };
+      body = { real_name, student_id, phone, qq, password };
     } else {
       endpoint = "/api/auth/login";
       body = { phone: read("phone").trim(), password };
