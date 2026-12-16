@@ -25,6 +25,7 @@ class FusionTest(unittest.TestCase):
     def register(self, student_id="demo-100", qq="10001", name="测试学生"):
         phone = "+1202555" + str(int(student_id[-1], 36) + 1000)
         payload = {
+            "real_name": name,
             "student_id": student_id,
             "phone": phone,
             "qq": qq,
@@ -54,14 +55,15 @@ class FusionTest(unittest.TestCase):
         files = {"image": ("found.png", b"found-test-photo", "image/png")} if data.get("kind") == "found" else None
         return self.client.post("/api/items", data=data, files=files, headers=self.auth(token))
 
-    def test_register_requires_student_id_phone_and_qq(self):
+    def test_register_requires_five_fields(self):
         base = {
+            "real_name": "合成同学",
             "student_id": "demo-101",
             "phone": "+12025551001",
             "qq": "10086001",
             "password": "Example123",
         }
-        for missing in ("phone", "student_id", "qq"):
+        for missing in ("real_name", "phone", "student_id", "qq", "password"):
             payload = dict(base)
             payload.pop(missing)
             response = self.client.post("/api/auth/register", json=payload)
